@@ -77,12 +77,16 @@ app.include_router(market_router)
 # Через cloudflared-туннель (публичный адрес) наружу видны только Mini App API и /health.
 _TUNNEL_ALLOWED_PREFIXES = ("/api/ma/", "/health")
 _LOOPBACK = {"127.0.0.1", "::1"}
+# Прокси на основном сервере приходит по WireGuard с адреса hub — такой запрос тоже «внешний»:
+# те же пути (/api/ma/*, /health), служебное только с loopback.
+_WG_HUB = "10.77.0.1"
 
 
 def _via_tunnel(request: Request) -> bool:
     h = request.headers
     host = (h.get("host") or "").split(":")[0].lower()
-    return bool(h.get("cf-ray") or h.get("cf-connecting-ip") or host.endswith(".trycloudflare.com"))
+    from_hub = bool(request.client) and request.client.host == _WG_HUB
+    return bool(h.get("cf-ray") or h.get("cf-connecting-ip") or host.endswith(".trycloudflare.com") or from_hub)
 
 
 def _is_local(request: Request) -> bool:
