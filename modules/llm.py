@@ -243,6 +243,9 @@ def status() -> tuple[bool, str]:
         return False, f"Ошибка проверки: {e}"
     if d.get("loggedIn") and d.get("authMethod") == "claude.ai":
         return True, f"Подписка Claude подключена ({d.get('email') or d.get('subscriptionType') or 'claude.ai'})"
+    # долгоживущий токен подписки (`claude setup-token` → CLAUDE_CODE_OAUTH_TOKEN) — тоже подписка
+    if d.get("loggedIn") and d.get("authMethod") == "oauth_token":
+        return True, "Подписка Claude подключена (долгоживущий токен)"
     if d.get("loggedIn"):
         return False, f"CLI вошёл не через подписку ({d.get('authMethod')}) — нужен claude.ai"
     return False, "CLI не авторизован: выполните `claude auth login` под пользователем сервиса"
