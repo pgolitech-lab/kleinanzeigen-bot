@@ -749,6 +749,17 @@ def _day_after(day: str) -> str:
     return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
 
+def _summary_worth_sending(day: str) -> bool:
+    """Были ли продажи за день `day` (по Берлину) или есть треды, где последним писал клиент."""
+    try:
+        if db.sales_summary(day, day)["count"] > 0:
+            return True
+        return any(r["last_event_kind"] == "in" for r in db.pipeline_threads())
+    except Exception:  # noqa: BLE001
+        logger.exception("daily_summary: не удалось проверить продажи/ожидающих — шлю сводку")
+        return True
+
+
 def daily_summary() -> Optional[str]:
     """Отправить вчерашнюю сводку в Telegram если были движения.
 
@@ -796,6 +807,11 @@ def daily_summary() -> Optional[str]:
         # Не было движений — молчим. Отметим дату чтобы повторно не пытаться.
         config.set("last_daily_summary_date", today_date)
         return "no activity yesterday"
+
+    # Сводка нужна, только если были продажи вчера или кто-то ждёт нашего ответа
+    if not _summary_worth_sending(yesterday):
+        config.set("last_daily_summary_date", today_date)
+        return "no sales and nobody waiting"
 
     sent = stats["sent"] or 0
     pending = stats["pending"] or 0
