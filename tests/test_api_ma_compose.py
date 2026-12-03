@@ -231,3 +231,27 @@ def test_compose_refused_while_letter_queued(client):
                  headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
     assert res.status_code == 409
     msched.send_manual_compose.assert_not_called()
+
+
+def test_compose_rejects_cyrillic_text_to_german_client(client):
+    """ИНВАРИАНТ: final_text кириллицей немецкому клиенту — 409, SMTP не вызывается."""
+    c, mdb, msched, mclaude = client
+    res = c.post("/api/ma/threads/abc/compose",
+                 json=_compose_body(final_text="Здравствуйте, вопрос по товару"),
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 409
+    msched.send_manual_compose.assert_not_called()
+
+
+def test_compose_double_tap_same_text_sent_once(client):
+    """Двойной тап: такой же out-текст в треде ушёл <60 с назад → 409, второго письма нет."""
+    c, mdb, msched, mclaude = client
+    conn_cm = MagicMock()
+    conn_cm.__enter__.return_value.execute.return_value.fetchall.return_value = []
+    # fetchone: сначала «нет письма в очереди», затем «дубликат найден»
+    conn_cm.__enter__.return_value.execute.return_value.fetchone.side_effect = [None, _row(id=77)]
+    mdb.get_conn.return_value = conn_cm
+    res = c.post("/api/ma/threads/abc/compose", json=_compose_body(),
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 409
+    msched.send_manual_compose.assert_not_called()

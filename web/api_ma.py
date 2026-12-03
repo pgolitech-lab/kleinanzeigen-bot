@@ -29,6 +29,7 @@ import config
 from modules import operator_lock, telegram_bot
 import scheduler
 from modules import claude
+from modules import drafts as drafts_mod
 from modules import claude_scout
 from modules import scout_runner
 from modules.db_sales import today_berlin
@@ -908,23 +909,26 @@ def ma_send(msg_id: int, body: "SendBody | None" = None,
     _claim_or_409(msg_id, actor)
 
     b = body or SendBody()
-    client_lang = (row["client_lang"] if "client_lang" in row.keys() else None) or "de"
+    client_lang = _client_lang(row)
 
     if b.mode == "translate":
         # Оператор явно попросил перевести на язык клиента перед отправкой.
         src_text = (b.text or "").strip() or ((row["de_answer"] if "de_answer" in row.keys() else "") or "").strip()
         if not src_text:
             raise HTTPException(400, "нечего переводить: текст пуст")
-        tr = claude.translate_only(src_text, target_lang=client_lang, source_lang="ru")
+        # Источник — RU только если текст и правда по-русски (фолбэк de_answer уже на языке клиента)
+        src_ru = _mostly_cyrillic(src_text)
+        tr = _translate_call(claude.translate_only, src_text, target_lang=client_lang,
+                             source_lang="ru" if src_ru else None)
         translated = (tr.get("translation", "") if isinstance(tr, dict) else str(tr)).strip()
         if not translated:
             raise HTTPException(500, "перевод вернулся пустым — отправка отменена")
         if not b.force and _wrong_lang_for_client(translated, client_lang):
             raise HTTPException(409, f"Перевод, похоже, не на языке клиента ({client_lang.upper()}) — "
                                      "отправка отменена. Проверьте текст.")
-        # Исходный текст оператора сохраняем как RU-зеркало для верификации
-        db.update_message(msg_id, de_answer=translated, ru_answer=src_text,
-                          ru_translation=src_text, status="edited")
+        # Исходный RU-текст оператора сохраняем как зеркало для верификации (чужой язык в RU-поле не пишем)
+        mirror = {"ru_answer": src_text, "ru_translation": src_text} if src_ru else {}
+        _save_draft(msg_id, de_answer=translated, status="edited", **mirror)
     else:
         out_text = ((row["de_answer"] if "de_answer" in row.keys() else "") or "")
         if not b.force and _wrong_lang_for_client(out_text, client_lang):
@@ -1164,7 +1168,7 @@ def ma_translate_draft(msg_id: int, body: "TranslateDraftBody | None" = None,
     _claim_or_409(msg_id, actor)
 
     b = body or TranslateDraftBody()
-    client_lang = (row["client_lang"] if "client_lang" in row.keys() else None) or "de"
+    client_lang = _client_lang(row)
     src_text = (b.text or "").strip() or ((row["de_answer"] if "de_answer" in row.keys() else "") or "").strip()
     if not src_text:
         raise HTTPException(400, "нечего переводить: текст пуст")
@@ -1180,7 +1184,7 @@ def ma_translate_draft(msg_id: int, body: "TranslateDraftBody | None" = None,
         # RU-исходник оператора сохраняем как зеркало для верификации
         fields["ru_answer"] = src_text
         fields["ru_translation"] = src_text
-    db.update_message(msg_id, **fields)
+    _save_draft(msg_id, **fields)
     return _message_review_dict(msg_id)
 
 
@@ -1206,7 +1210,7 @@ def ma_lang_check(msg_id: int, body: "LangCheckBody | None" = None,
     text = (b.text or "").strip() or ((row["de_answer"] if "de_answer" in row.keys() else "") or "").strip()
     if not text:
         raise HTTPException(400, "нечего проверять: текст пуст")
-    client_lang = ((row["client_lang"] if "client_lang" in row.keys() else None) or "de").lower()
+    client_lang = _client_lang(row)
 
     try:
         res = claude.detect_text_lang(text)
@@ -1387,6 +1391,8 @@ def _run_regenerate(res: "dict[str, Any]") -> None:
     """Регенерация идёт через drafts.regenerate_draft* — с полным контекстом (история треда,
     бриф объявления, уроки) и сохранением deal_brief; здесь только проверка результата."""
     if res.get("kind") == "error":
+        if res.get("message") == drafts_mod.DRAFT_GONE_MSG:
+            raise HTTPException(409, _DRAFT_SENT_DURING_RU)
         raise HTTPException(500, res.get("message", "regenerate failed"))
 
 
@@ -1522,7 +1528,8 @@ def ma_variant_apply(msg_id: int, tone: str, user: dict = Depends(verify_init_da
         raise HTTPException(409, "Вариант устарел (в треде что-то изменилось) — запросите варианты заново")
     _claim_or_409(msg_id, actor_from_user(user))
     # Стоимость генерации уже учтена при запросе вариантов — здесь не прибавляем второй раз
-    scheduler._save_regen_result(msg_id, row, {**variant, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0})
+    if not scheduler._save_regen_result(msg_id, row, {**variant, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0}):
+        raise HTTPException(409, _DRAFT_SENT_DURING_RU)
     return _message_review_dict(msg_id)
 
 
@@ -1533,6 +1540,17 @@ class EditTextBody(BaseModel):
 def _client_lang(row: Any) -> str:
     """Язык клиента строки; NULL/пусто → 'de' (иначе перевод уходил «никуда»)."""
     return ((row["client_lang"] if "client_lang" in row.keys() else None) or "de").lower()
+
+
+_DRAFT_SENT_DURING_RU = ("Пока шёл перевод, письмо уже отправили или закрыли — правка не записана, "
+                         "ушедший текст не изменён.")
+
+
+def _save_draft(msg_id: int, **fields: Any) -> None:
+    """Запись правки черновика после долгого LLM-вызова: если письмо за это время ушло — 409,
+    а не тихая перезапись отправленного текста (db.update_draft_guarded)."""
+    if not db.update_draft_guarded(msg_id, **fields):
+        raise HTTPException(409, _DRAFT_SENT_DURING_RU)
 
 
 _TRANSLATE_FAIL_RU = "Перевод сейчас не получился — повторите через минуту. Черновик не изменён."
@@ -1572,8 +1590,8 @@ def ma_edit_ru(msg_id: int, body: EditTextBody,
     de_text, ru_back = _translate_with_back(body.text, target_lang, context=row["ad_title"])
     if not de_text.strip():
         raise HTTPException(502, "перевод вернулся пустым — черновик не изменён")
-    db.update_message(msg_id, ru_answer=body.text, de_answer=de_text,
-                      ru_translation=ru_back, status="edited")
+    _save_draft(msg_id, ru_answer=body.text, de_answer=de_text,
+                ru_translation=ru_back, status="edited")
     return _message_review_dict(msg_id)
 
 
@@ -1591,8 +1609,7 @@ def ma_edit_de(msg_id: int, body: EditTextBody,
     source_lang = _client_lang(row)
     ru_res = _translate_call(claude.translate_only, body.text, target_lang="ru", source_lang=source_lang)
     ru_back = ru_res.get("translation", "") if isinstance(ru_res, dict) else str(ru_res)
-    db.update_message(msg_id, de_answer=body.text, ru_translation=ru_back,
-                      status="edited")
+    _save_draft(msg_id, de_answer=body.text, ru_translation=ru_back, status="edited")
     return _message_review_dict(msg_id)
 
 
@@ -1633,6 +1650,8 @@ def ma_price(msg_id: int, body: PriceBody,
     _claim_or_409(msg_id, actor)
 
     res = scheduler.regenerate_draft_with_price(msg_id, body.eur)
+    if res.get("kind") == "error" and res.get("message") == drafts_mod.DRAFT_GONE_MSG:
+        raise HTTPException(409, _DRAFT_SENT_DURING_RU)
     if res.get("kind") == "error":
         # Цена — арифметика, LLM нужен только для текста: при отказе LLM даём шаблон на языке клиента
         tpl = _price_template(_client_lang(row), body.eur)
@@ -1640,8 +1659,8 @@ def ma_price(msg_id: int, body: PriceBody,
             raise HTTPException(502, f"{res.get('message', 'LLM недоступен')} (шаблона для языка "
                                      f"«{_client_lang(row)}» нет — напишите текст вручную)")
         logger.warning("price: LLM не ответил msg=%s — сохранён шаблон (%s)", msg_id, res.get("message"))
-        db.update_message(msg_id, ru_answer=tpl["ru"], de_answer=tpl["client"],
-                          ru_translation=tpl["ru_back"], status="edited")
+        _save_draft(msg_id, ru_answer=tpl["ru"], de_answer=tpl["client"],
+                    ru_translation=tpl["ru_back"], status="edited")
         return {**_message_review_dict(msg_id), "fallback": True,
                 "fallback_reason": "ИИ недоступен — подставлен шаблон с вашей ценой"}
     return _message_review_dict(msg_id)
@@ -1686,6 +1705,23 @@ def ma_compose(thread_id: str, body: ComposeSendBody,
         raise HTTPException(404, "thread not found")
     source_msg_id = history[-1]["id"]
     _ensure_nothing_queued(thread_id)
+
+    # ИНВАРИАНТ: клиенту не уходит текст не на его языке. final_text приходит с клиента как есть
+    # (оператор мог его поправить в превью), поэтому серверная кириллическая проверка — как в /send.
+    last_in = next((r for r in reversed(history) if r["direction"] == "in"), None)
+    client_lang = _client_lang(last_in) if last_in is not None else "de"
+    if _wrong_lang_for_client(body.final_text, client_lang):
+        raise HTTPException(409, f"Текст, похоже, не на языке клиента ({client_lang.upper()}) — отправка отменена. "
+                                 "Вернитесь к превью и проверьте перевод.")
+    # Двойной тап «Отправить»: тот же текст в этом треде уже ушёл только что — второй раз не шлём
+    with db.get_conn() as conn:
+        dup = conn.execute(
+            "SELECT id FROM messages WHERE gmail_thread_id=? AND direction='out' AND de_answer=? "
+            "AND status IN ('sent','sent_debug') AND sent_at >= ? LIMIT 1",
+            (thread_id, body.final_text, (datetime.utcnow() - timedelta(seconds=60)).isoformat()),
+        ).fetchone()
+    if dup:
+        raise HTTPException(409, "Это же сообщение только что отправлено — повторно не шлю.")
 
     result = scheduler.send_manual_compose(source_msg_id, body.text, body.final_text, body.target_lang)
     if result.get("kind") == "error":

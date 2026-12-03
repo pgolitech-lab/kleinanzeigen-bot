@@ -3,7 +3,6 @@
 // Данные: GET /api/ma/market/suggest, GET /api/ma/market/search?q=…&product_id=… (контракт — сессия market).
 import { api, LLM_TIMEOUT_MS } from "../api.js";
 import { el, eur } from "../utils.js";
-import { openLink } from "../tg.js";
 
 const money = v => (v == null ? "—" : eur(Math.round(v)));
 const RECENT_KEY = "kab:market:recent";
@@ -76,7 +75,6 @@ function adsBlock(ads) {
     if (/^https:\/\//i.test(a.url ?? "")) {
       r.href = a.url;
       r.target = "_blank"; r.rel = "noopener";
-      r.addEventListener("click", ev => { ev.preventDefault(); openLink(a.url); });
       r.insertAdjacentHTML("beforeend", `<span class="ms-open">Открыть ›</span>`);
     }
     list.appendChild(r);

@@ -30,20 +30,20 @@ export function confirm(message) {
   });
 }
 
-// Открыть внешнюю ссылку (объявление Kleinanzeigen) в браузере.
-// Дебаунс: тап в Telegram WebView нередко порождает дублирующий click
-// (синтетический из touch + сам click, либо double-tap на медленном отклике),
-// и каждый вызов запускает внешний intent — приложение Kleinanzeigen
-// открывалось дважды. Один и тот же URL в пределах окна игнорируем.
-let _lastLink = { url: null, at: 0 };
-const _LINK_DEBOUNCE_MS = 1200;
+// Открыть внешнюю ссылку (объявление Kleinanzeigen) в браузере — ЕДИНСТВЕННЫЙ путь.
+// Все <a href="https://…"> перехватывает app.js (interceptExternalLinks) и ведёт сюда; экраны
+// свои обработчики на ссылки не вешают. Дебаунс общий (не по URL): тап в WebView нередко
+// даёт дублирующий click, а каждый вызов запускает внешний intent, и приложение
+// Kleinanzeigen открывалось дважды. Окно 2 с > времени холодного старта приложения.
+let _lastLinkAt = -Infinity;
+export const LINK_DEBOUNCE_MS = 2000;
 
-export function openLink(url) {
-  const now = (typeof performance !== "undefined" ? performance.now() : Date.now());
-  if (url === _lastLink.url && now - _lastLink.at < _LINK_DEBOUNCE_MS) return;
-  _lastLink = { url, at: now };
+export function openLink(url, now = (typeof performance !== "undefined" ? performance.now() : Date.now())) {
+  if (now - _lastLinkAt < LINK_DEBOUNCE_MS) return false;
+  _lastLinkAt = now;
   if (tg?.openLink) tg.openLink(url);
   else window.open(url, "_blank");
+  return true;
 }
 
 // BackButton API

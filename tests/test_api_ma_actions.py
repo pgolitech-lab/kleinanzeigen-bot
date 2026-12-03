@@ -154,7 +154,7 @@ def test_send_translate_mode(client):
     assert res.status_code == 200
     mclaude.translate_only.assert_called_once_with(
         "Здравствуйте, ещё доступно", target_lang="de", source_lang="ru")
-    mdb.update_message.assert_called_once_with(
+    mdb.update_draft_guarded.assert_called_once_with(
         123, de_answer="Guten Tag, noch verfügbar",
         ru_answer="Здравствуйте, ещё доступно",
         ru_translation="Здравствуйте, ещё доступно", status="edited")
@@ -181,7 +181,7 @@ def test_send_translate_result_in_wrong_language_aborts(client):
                  json={"mode": "translate", "text": "Здравствуйте, ещё доступно"},
                  headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
     assert res.status_code == 409
-    mdb.update_message.assert_not_called()
+    mdb.update_draft_guarded.assert_not_called()
     msched.send_one.assert_not_called()
 
 
@@ -276,7 +276,7 @@ def test_translate_draft_cyrillic_source(client):
     assert res.status_code == 200
     mclaude.translate_only.assert_called_once_with(
         "Здравствуйте, ещё доступно", target_lang="de", source_lang="ru")
-    mdb.update_message.assert_called_once_with(
+    mdb.update_draft_guarded.assert_called_once_with(
         123, de_answer="Guten Tag, noch verfügbar",
         status="edited",
         ru_answer="Здравствуйте, ещё доступно",
@@ -295,7 +295,7 @@ def test_translate_draft_non_cyrillic_source(client):
     assert res.status_code == 200
     mclaude.translate_only.assert_called_once_with(
         "Hello, is it available?", target_lang="de", source_lang=None)
-    mdb.update_message.assert_called_once_with(
+    mdb.update_draft_guarded.assert_called_once_with(
         123, de_answer="Guten Tag", status="edited")
 
 
@@ -332,7 +332,7 @@ def test_translate_draft_empty_translation_500(client):
                  json={"text": "Привет"},
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 500
-    mdb.update_message.assert_not_called()
+    mdb.update_draft_guarded.assert_not_called()
 
 
 def test_translate_draft_409_when_locked(client):
@@ -559,7 +559,7 @@ def test_edit_ru_success(client):
     assert body["msg_id"] == 123
     mclaude.translate_with_back.assert_called_once()
     mclaude.translate_only.assert_not_called()
-    args, kwargs = mdb.update_message.call_args
+    args, kwargs = mdb.update_draft_guarded.call_args
     assert kwargs["ru_answer"] == "Новый RU текст"
     assert kwargs["de_answer"] == "Neue DE Text"
     assert kwargs["ru_translation"] == "Новый back"
@@ -576,7 +576,7 @@ def test_edit_de_success(client):
     assert res.status_code == 200
     # translate_only вызывается ОДИН раз — только back-translate
     assert mclaude.translate_only.call_count == 1
-    args, kwargs = mdb.update_message.call_args
+    args, kwargs = mdb.update_draft_guarded.call_args
     assert kwargs["de_answer"] == "Neuer DE Text"
     assert kwargs["ru_translation"] == "Новый back-translation"
     assert "ru_answer" not in kwargs  # ru_answer НЕ трогаем
@@ -593,7 +593,7 @@ def test_edit_de_llm_failure_is_502_not_500(client):
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 502
     assert "Черновик не изменён" in res.json()["detail"]
-    mdb.update_message.assert_not_called()
+    mdb.update_draft_guarded.assert_not_called()
 
 
 def test_edit_ru_llm_failure_is_502_not_500(client):
@@ -605,7 +605,7 @@ def test_edit_ru_llm_failure_is_502_not_500(client):
                  json={"text": "Новый RU текст"},
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 502
-    mdb.update_message.assert_not_called()
+    mdb.update_draft_guarded.assert_not_called()
 
 
 def test_edit_ru_empty_text_422(client):
@@ -690,8 +690,30 @@ def test_price_llm_down_falls_back_to_template(client):
     with patch("web.api_ma._client_lang", return_value="de"):
         res = c.post("/api/ma/messages/123/price", json={"eur": 430}, headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
     assert res.status_code == 200 and res.json()["fallback"] is True
-    kw = mdb.update_message.call_args.kwargs
+    kw = mdb.update_draft_guarded.call_args.kwargs
     assert "430 €" in kw["de_answer"] and kw["de_answer"].rstrip().endswith("Viele Grüße")
     with patch("web.api_ma._client_lang", return_value="tr"):  # шаблона на турецком нет — не шлём не на его языке
         res = c.post("/api/ma/messages/123/price", json={"eur": 430}, headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
     assert res.status_code == 502
+
+
+def test_edit_ru_409_when_sent_during_translation(client):
+    """Пока шёл перевод, письмо ушло: правка отклонена 409, ушедший текст не затёрт."""
+    c, mdb, mtb, msched, mclaude = client
+    mclaude.translate_with_back.return_value = {"translation": "Neu", "back_translation": "Нов"}
+    mdb.update_draft_guarded.return_value = False
+    res = c.post("/api/ma/messages/123/edit-ru", json={"text": "Новый текст"},
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 409
+
+
+def test_send_translate_non_russian_source_keeps_ru_mirror(client):
+    """mode=translate с текстом не на русском: RU-зеркало (ru_answer/ru_translation) не затирается чужим языком."""
+    c, mdb, mtb, msched, mclaude = client
+    mclaude.translate_only.return_value = {"translation": "Guten Tag"}
+    msched.send_one.return_value = {"kind": "ok", "message": "sent"}
+    res = c.post("/api/ma/messages/123/send", json={"mode": "translate", "text": "Hello, still available?"},
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 200
+    mclaude.translate_only.assert_called_once_with("Hello, still available?", target_lang="de", source_lang=None)
+    mdb.update_draft_guarded.assert_called_once_with(123, de_answer="Guten Tag", status="edited")

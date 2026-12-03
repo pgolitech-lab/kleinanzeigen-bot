@@ -743,6 +743,32 @@ def update_message(message_id: int, **fields: Any) -> None:
                      (*fields.values(), message_id))
 
 
+# Статусы, в которых черновик менять нельзя: письмо уходит/ушло/закрыто тредом
+_DRAFT_LOCKED_STATUSES = ("sent", "sent_debug", "sending", "send_queued", "skipped_sold", "archived")
+
+
+def update_draft_guarded(message_id: int, **fields: Any) -> bool:
+    """Записать правку/регенерацию черновика ТОЛЬКО если письмо ещё не ушло.
+
+    LLM-вызов правки/перевода идёт десятки секунд; за это время оператор мог нажать
+    «Отправить». Безусловный UPDATE затёр бы de_answer ушедшего письма и вернул статус
+    sent → edited (письмо снова «ждёт ответа», риск повторной отправки). Проверка и запись —
+    одним UPDATE: атомарно относительно send_one (тот же claim по status).
+    False — строка уже не черновик, ничего не записано.
+    """
+    if not fields:
+        return True
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    locked = ",".join("?" * len(_DRAFT_LOCKED_STATUSES))
+    with get_conn() as conn:
+        cur = conn.execute(
+            f"UPDATE messages SET {cols} WHERE id = ? AND status NOT IN ({locked}) "
+            "AND COALESCE(sent_at, '') = '' AND COALESCE(sent_message_id, '') = ''",
+            (*fields.values(), message_id, *_DRAFT_LOCKED_STATUSES),
+        )
+        return cur.rowcount > 0
+
+
 def get_message(message_id: int) -> Optional[sqlite3.Row]:
     """Получить сообщение по id."""
     with get_conn() as conn:

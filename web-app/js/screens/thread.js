@@ -18,7 +18,7 @@ import { buildComposeForm } from "../components/compose-form.js";
 import { buildAutopilotForm } from "../components/autopilot-form.js";
 import { avatar, icon, langBadge, langName, toast } from "../components/kit.js";
 import { thermo, hasThermo } from "../components/thermo.js";
-import { initData, openLink } from "../tg.js";
+import { initData } from "../tg.js";
 
 const PENDING_STATUSES = new Set(["pending", "new", "edited", "approved"]);
 const CYRILLIC_CLIENT_LANGS = new Set(["ru", "uk", "be", "bg", "sr", "mk"]);
@@ -134,8 +134,7 @@ function threadHead(data, onClient) {
   const link = head.querySelector(".th-link");
   if (h.ad_url) {
     link.href = h.ad_url;
-    // Один явный обработчик: открываем ровно один раз и гасим дальнейшую обработку клика
-    link.addEventListener("click", ev => { ev.preventDefault(); ev.stopPropagation(); openLink(h.ad_url); });
+    // Клик перехватывает глобальный перехватчик внешних ссылок (app.js): один путь открытия
     // Запасной путь без запуска приложения Kleinanzeigen: копируем ссылку в буфер
     const copy = el(`<button class="ibtn th-copy" type="button" aria-label="Копировать ссылку">⧉</button>`);
     copy.addEventListener("click", async ev => {

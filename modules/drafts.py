@@ -32,9 +32,14 @@ def _regen_context(msg: Any) -> tuple[list, str, list]:
     return history, brief_text, lessons
 
 
+DRAFT_GONE_MSG = ("⚠️ Пока шла генерация, письмо уже отправили или закрыли — "
+                  "новый черновик не записан, текст ушедшего письма не тронут.")
+
+
 def _save_regen_result(message_id: int, msg: Any, result: dict[str, Any], *,
-                       first_draft: bool = False) -> None:
-    """Сохранить результат генерации в БД (накапливая cost/tokens + deal_brief)."""
+                       first_draft: bool = False) -> bool:
+    """Сохранить результат генерации в БД (накапливая cost/tokens + deal_brief).
+    False — письмо за время генерации ушло/закрыто (запись пропущена, см. update_draft_guarded)."""
     fields: dict[str, Any] = dict(
         ru_answer=result["ru_answer"],
         de_answer=result["client_answer"],
@@ -49,7 +54,7 @@ def _save_regen_result(message_id: int, msg: Any, result: dict[str, Any], *,
     fields.update(llm_memory.llm_draft_fields(result["client_answer"], result["ru_answer"]))
     if result.get("deal_brief"):
         fields["deal_brief_json"] = json.dumps(result["deal_brief"], ensure_ascii=False)
-    db.update_message(message_id, **fields)
+    return db.update_draft_guarded(message_id, **fields)
 
 
 def generate_draft_for_msg(message_id: int) -> dict[str, Any]:
@@ -81,7 +86,8 @@ def generate_draft_for_msg(message_id: int) -> dict[str, Any]:
     except Exception as e:
         logger.exception("generate_draft_for_msg упал msg=%s", message_id)
         return {"kind": "error", "message": f"❌ Генерация черновика упала: {e}"}
-    _save_regen_result(message_id, msg, result, first_draft=True)
+    if not _save_regen_result(message_id, msg, result, first_draft=True):
+        return {"kind": "error", "message": DRAFT_GONE_MSG}
     logger.info("Черновик сгенерирован для msg=%s (история: %d строк, бриф: %s)",
                 message_id, len(history), "да" if brief_text else "нет")
     return {"kind": "generated", "message": "✅ Черновик готов", "result": result}
@@ -108,7 +114,8 @@ def regenerate_draft(message_id: int, strategy: str) -> dict[str, Any]:
     except Exception as e:
         logger.exception("regenerate_draft упал msg=%s strategy=%s", message_id, strategy)
         return {"kind": "error", "message": f"❌ Перегенерация упала: {e}"}
-    _save_regen_result(message_id, msg, result)
+    if not _save_regen_result(message_id, msg, result):
+        return {"kind": "error", "message": DRAFT_GONE_MSG}
     return {"kind": "regenerated", "message": f"🔄 Драфт перегенерирован ({strategy})", "result": result}
 
 
@@ -127,7 +134,8 @@ def regenerate_draft_with_price(message_id: int, price_eur: float) -> dict[str, 
     except Exception as e:
         logger.exception("regenerate_draft_with_price упал msg=%s price=%s", message_id, price_eur)
         return {"kind": "error", "message": f"❌ Перегенерация упала: {e}"}
-    _save_regen_result(message_id, msg, result)
+    if not _save_regen_result(message_id, msg, result):
+        return {"kind": "error", "message": DRAFT_GONE_MSG}
     return {"kind": "regenerated", "message": f"💸 Драфт перегенерирован под цену {price_eur}€", "result": result}
 
 
@@ -146,7 +154,8 @@ def regenerate_draft_with_instruction(message_id: int, instruction: str) -> dict
     except Exception as e:
         logger.exception("regenerate_draft_with_instruction упал msg=%s", message_id)
         return {"kind": "error", "message": f"❌ Перегенерация упала: {e}"}
-    _save_regen_result(message_id, msg, result)
+    if not _save_regen_result(message_id, msg, result):
+        return {"kind": "error", "message": DRAFT_GONE_MSG}
     return {"kind": "regenerated", "message": "📝 Драфт перегенерирован по инструкции", "result": result}
 
 

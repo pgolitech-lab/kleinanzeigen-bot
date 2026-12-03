@@ -5,7 +5,6 @@
 // Данные: GET /api/ma/market/seats?refresh=1 (контракт — market_advisor.seat_market).
 import { api } from "../api.js";
 import { el, eur } from "../utils.js";
-import { openLink } from "../tg.js";
 import { heatGrid } from "../components/heatmap.js";
 
 // неразрывные пробелы: «370 €» и диапазон «370 €–610 €» не рвутся по строкам
@@ -90,7 +89,6 @@ function adRow(a) {
   if (/^https:\/\//i.test(a.url ?? "")) {
     r.href = a.url;
     r.target = "_blank"; r.rel = "noopener";
-    r.addEventListener("click", ev => { ev.preventDefault(); openLink(a.url); });
     r.insertAdjacentHTML("beforeend", `<span class="ms-open">Открыть ›</span>`);
   }
   return r;
