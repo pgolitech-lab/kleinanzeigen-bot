@@ -888,7 +888,8 @@ def morning_summary_text() -> Optional[str]:
         extra.append("📈 рынок: нет данных")
     if extra:
         lines += [""] + extra
-    if not (waiting or silent or sales["count"] or extra):
+    # Шлём, только если были продажи вчера или кто-то ждёт нашего ответа (решение владельца 2026-12-03)
+    if not (waiting or sales["count"]):
         return None
     return "\n".join(lines)
 
@@ -919,7 +920,8 @@ def evening_summary_text() -> Optional[str]:
                             (t0, t1)).fetchone()["c"]
     sales = db.sales_summary(today, today)
     waiting = len(waiting_threads())
-    if not (new or sent or sales["count"] or waiting):
+    # Шлём, только если были продажи сегодня или кто-то ждёт нашего ответа (решение владельца 2026-12-03)
+    if not (sales["count"] or waiting):
         return None
     lines = ["🌙 <b>Итог дня</b>",
              f"✉️ Писем: {new} · ответили: {sent}",
