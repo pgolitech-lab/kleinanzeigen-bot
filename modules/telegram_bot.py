@@ -71,7 +71,7 @@ MA_BASE_URL = "https://pgolitech-lab.github.io/kleinanzeigen-bot/web-app/"
 # рестарте туннеля). Передаётся в MA параметром api= — без коммита адреса в git.
 TUNNEL_URL_FILE = Path(os.environ.get(
     "KAB_TUNNEL_URL_FILE", "/home/pg/.local/state/kleinanzeigen-bot/tunnel_url"))
-_TUNNEL_RE = re.compile(r"^https://[a-z0-9-]+\.trycloudflare\.com$")
+_TUNNEL_RE = re.compile(r"^https://([a-z0-9-]+\.trycloudflare\.com|mini\.caramba\.tel)$")
 
 
 _tunnel_last_problem: list[Optional[str]] = [None]  # чтобы не писать один и тот же WARNING на каждую кнопку

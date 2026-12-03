@@ -43,6 +43,9 @@ fi
 # 1. Живой URL: ждём, пока cloudflared зарегистрирует туннель (до ~90 с после старта)
 NEW_URL="$URL_ARG"
 if [ -z "$NEW_URL" ]; then
+  NEW_URL=$(read_url_file "$PUBLIC_URL_FILE" || true)  # постоянный адрес — без ожидания cloudflared
+fi
+if [ -z "$NEW_URL" ]; then
   for _ in $(seq 1 30); do
     NEW_URL=$(cf_live_url) && break
     sleep 3

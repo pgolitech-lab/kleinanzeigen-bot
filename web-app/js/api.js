@@ -14,8 +14,9 @@ import { initData } from "./tg.js";
 //
 // NB: backend должен отдавать Access-Control-Allow-Origin для github.io
 // (CORSMiddleware). X-Telegram-Init-Data — non-simple header → всегда preflight.
-const FALLBACK_API_BASE = "https://contrast-push-eligible-neighbor.trycloudflare.com";
-const TUNNEL_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+// Основной адрес — постоянный HTTPS-вход на crmb1 (WireGuard → бот на NUC). Quick tunnel остаётся запасным (?api=).
+const FALLBACK_API_BASE = "https://mini.caramba.tel";
+const TUNNEL_RE = /^https:\/\/([a-z0-9-]+\.trycloudflare\.com|mini\.caramba\.tel)$/;
 const API_BASE_KEY = "kab_api_base";
 
 function resolveApiBase() {

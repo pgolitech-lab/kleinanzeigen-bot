@@ -13,7 +13,9 @@ TUNNEL_URL_FILE="${KAB_TUNNEL_URL_FILE:-$KAB_STATE_DIR/tunnel_url}"
 MENU_SYNCED_FILE="$KAB_STATE_DIR/menu_synced_url"
 
 # Строгий формат — тот же регэксп, что в боте и во фронте
-TUNNEL_RE='^https://[a-z0-9-]+\.trycloudflare\.com$'
+TUNNEL_RE='^https://([a-z0-9-]+\.trycloudflare\.com|mini\.caramba\.tel)$'
+# Постоянный адрес (если файл есть и валиден) имеет приоритет над quick tunnel в update_tunnel_url.sh
+PUBLIC_URL_FILE="${KAB_PUBLIC_URL_FILE:-$KAB_STATE_DIR/public_url}"
 
 tunnel_url_valid() { [[ "${1:-}" =~ $TUNNEL_RE ]]; }
 
