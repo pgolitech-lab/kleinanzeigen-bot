@@ -200,7 +200,7 @@ def followup_ping(thread_id: str) -> dict[str, Any]:
     anchor, rows = _latest_incoming(thread_id)
     if anchor is None:
         raise LookupError(f"в треде {thread_id} нет входящих писем")
-    if claude.is_final(anchor) and anchor["status"] in ("skipped", "skipped_sold"):
+    if anchor["status"] in ("skipped", "skipped_sold"):
         raise claude.SuggestError("тред закрыт оператором — напоминание не нужно")
     # События — только РЕАЛЬНО отправленное нами (черновик pending клиент не видел)
     events: list[tuple[str, str]] = []

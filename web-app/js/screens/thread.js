@@ -787,9 +787,8 @@ function renderThread(mount, params, data, opts = {}) {
         }
         sync();
       }).catch(() => {
-        // ИИ-проверка недоступна: эвристика ловит только кириллицу, а серверный 409 —
-        // тоже. Английский/польский текст немецкому клиенту прошёл бы — поэтому
-        // отправка только с явной галочкой оператора (инвариант языка).
+        // ИИ-проверка недоступна: фронтовая эвристика ловит только кириллицу, а сервер без
+        // проверки не отправит (409 lang_guard) — поэтому сразу просим явную галочку оператора.
         checking = false;
         statusEl.textContent = "";
         block(`ИИ-проверка языка сейчас недоступна. Убедитесь, что текст на языке клиента (${langName(clientLang)}), и отметьте галочку — или переведите.`);
@@ -814,7 +813,9 @@ function renderThread(mount, params, data, opts = {}) {
           render(mount, {...params, focus_msg_id: null}, {conflictText: e.message});
           return;
         }
-        showErr(e);
+        // сервер не пропустил язык (его проверка строже фронтовой) — тот же путь: галочка или перевод
+        if (e.code === "lang_guard") { statusEl.textContent = ""; block(e.message); }
+        else showErr(e);
         sending = false;
         editBtn.disabled = false;
         sendBtn.textContent = "✅ Отправить";

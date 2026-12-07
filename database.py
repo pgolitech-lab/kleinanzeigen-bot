@@ -744,7 +744,12 @@ def update_message(message_id: int, **fields: Any) -> None:
 
 
 # Статусы, в которых черновик менять нельзя: письмо уходит/ушло/закрыто тредом
-_DRAFT_LOCKED_STATUSES = ("sent", "sent_debug", "sending", "send_queued", "skipped_sold", "archived")
+# ЕДИНАЯ «финальность» статуса: черновик такого письма менять/регенерировать нельзя
+# (ушло/уходит/закрыто). «skipped» и «not_sent_disabled» сюда НЕ входят — оператор
+# может передумать, поправить и отправить. Используют claude.is_final, api_ma, update_draft_guarded.
+DRAFT_LOCKED_STATUSES = ("sent", "sent_debug", "sent_external", "sending", "send_queued",
+                         "skipped_sold", "archived")
+_DRAFT_LOCKED_STATUSES = DRAFT_LOCKED_STATUSES
 
 
 def update_draft_guarded(message_id: int, **fields: Any) -> bool:

@@ -124,9 +124,10 @@ export async function api(path, { method = "GET", body = null, headers = {}, tim
     const text = await res.text().catch(() => res.statusText);
     // FastAPI кладёт причину в {"detail": "..."} — показываем её, а не сырой JSON.
     // В Error сохраняем status/detail: экраны различают 409 и прочее по e.status.
-    let detail = null;
+    let detail = null, code = null;
     try {
       const j = JSON.parse(text);
+      if (j?.detail && typeof j.detail === "object" && typeof j.detail.code === "string") code = j.detail.code;
       if (typeof j?.detail === "string") detail = j.detail;
       else if (j?.detail && typeof j.detail === "object") detail = j.detail.message || j.detail.msg || JSON.stringify(j.detail);
     } catch (e) { /* не JSON — оставляем text */ }
@@ -136,6 +137,7 @@ export async function api(path, { method = "GET", body = null, headers = {}, tim
     const err = new Error(detail ?? human ?? fallback);
     err.status = res.status;
     err.detail = detail;
+    err.code = code;  // напр. "lang_guard" — сервер не пропустил текст не на языке клиента
     throw err;
   }
   // 204 No Content (например /lock/release, /reject) — нет JSON body

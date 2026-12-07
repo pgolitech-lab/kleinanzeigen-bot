@@ -65,3 +65,17 @@ def test_regenerate_result_not_saved_after_send(tmp_db, monkeypatch):
     assert res["kind"] == "error" and res["message"] == drafts.DRAFT_GONE_MSG
     row = tmp_db.get_message(mid)
     assert row["status"] == "sent" and row["de_answer"] == "Hallo alt"
+
+
+def test_single_truth_about_final_statuses():
+    """Одна «истина» о финальности: claude.is_final, api_ma и update_draft_guarded смотрят в один список.
+    «skipped» и «not_sent_disabled» — не финал: оператор может передумать, поправить и отправить."""
+    import database
+    from modules import claude
+    from web import api_ma
+    assert claude.FINAL_STATUSES is database.DRAFT_LOCKED_STATUSES
+    assert api_ma._ANSWERED_STATUSES == frozenset(database.DRAFT_LOCKED_STATUSES)
+    for st in ("skipped", "not_sent_disabled", "pending", "edited"):
+        assert not claude.is_final({"status": st, "sent_message_id": None}), st
+    for st in ("sent", "sent_debug", "sent_external", "sending", "send_queued", "skipped_sold", "archived"):
+        assert claude.is_final({"status": st, "sent_message_id": None}), st

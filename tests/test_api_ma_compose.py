@@ -37,6 +37,9 @@ def client():
         # Реалистичное поведение detect_lang_override по умолчанию: директивы нет.
         mclaude.detect_lang_override.side_effect = lambda text: (None, text)
         mclaude.is_empty_directive.return_value = False
+        mclaude.detect_text_lang.return_value = {"lang": "de"}  # языковой guard: ИИ подтверждает язык
+        from web import api_ma as _api_ma
+        _api_ma._lang_ok_cache.clear()
         # db.get_conn() context manager returning a MagicMock conn whose
         # execute(...).fetchall() yields an empty list (no pending drafts to skip).
         conn_cm = MagicMock()
@@ -255,3 +258,37 @@ def test_compose_double_tap_same_text_sent_once(client):
                  headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
     assert res.status_code == 409
     msched.send_manual_compose.assert_not_called()
+
+
+def test_compose_blocks_english_to_german_target(client):
+    """Не только кириллица: английский текст при target_lang=de → 409 lang_guard."""
+    c, mdb, msched, mclaude = client
+    res = c.post("/api/ma/threads/abc/compose",
+                 json=_compose_body(final_text="Hello, the item is still available and you can pick it up."),
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "lang_guard"
+    msched.send_manual_compose.assert_not_called()
+
+
+def test_compose_fail_closed_without_force_and_force_sends(client):
+    """ИИ-проверка недоступна → без force не шлём; force=true (явное разрешение) — шлём."""
+    c, mdb, msched, mclaude = client
+    mclaude.detect_text_lang.side_effect = RuntimeError("CLI down")
+    h = {"X-Telegram-Init-Data": make_init_data(TEST_USER)}
+    res = c.post("/api/ma/threads/abc/compose", json=_compose_body(final_text="Passt"), headers=h)
+    assert res.status_code == 409
+    msched.send_manual_compose.assert_not_called()
+    res = c.post("/api/ma/threads/abc/compose", json=_compose_body(final_text="Passt", force=True), headers=h)
+    assert res.status_code == 200
+    msched.send_manual_compose.assert_called_once()
+
+
+def test_compose_language_override_checked_against_target_lang(client):
+    """«на английском: …» — оператор осознанно выбрал язык: проверяем по target_lang, не по языку клиента."""
+    c, mdb, msched, mclaude = client
+    res = c.post("/api/ma/threads/abc/compose",
+                 json=_compose_body(final_text="Hello, the item is still available and you can pick it up.",
+                                    target_lang="en"),
+                 headers={"X-Telegram-Init-Data": make_init_data(TEST_USER)})
+    assert res.status_code == 200

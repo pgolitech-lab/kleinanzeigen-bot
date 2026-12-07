@@ -1,6 +1,6 @@
 """TestClient тесты для action endpoints под /api/ma/messages/{id}/*."""
 from __future__ import annotations
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,6 +66,10 @@ def client():
         conn_cm = MagicMock()
         conn_cm.__enter__.return_value.execute.return_value.fetchall.return_value = []
         mdb.get_conn.return_value = conn_cm
+        # серверный языковой guard: по умолчанию ИИ подтверждает язык клиента
+        mclaude.detect_text_lang.return_value = {"lang": "de"}
+        from web import api_ma as _api_ma
+        _api_ma._lang_ok_cache.clear()
         from web.app import app
         yield TestClient(app), mdb, mtb, msched, mclaude
 
@@ -111,7 +115,8 @@ def test_send_blocks_cyrillic_to_german_client(client):
     res = c.post("/api/ma/messages/123/send",
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 409
-    assert "языке клиента" in res.json()["detail"]
+    assert "языке клиента" in res.json()["detail"]["message"]
+    assert res.json()["detail"]["code"] == "lang_guard"
     msched.send_one.assert_not_called()
 
 
@@ -285,18 +290,20 @@ def test_translate_draft_cyrillic_source(client):
 
 
 def test_translate_draft_non_cyrillic_source(client):
-    """Не-кириллический исходник: source_lang не форсится, RU-зеркало не перезаписывается."""
+    """Не-кириллический исходник: source_lang не форсится; RU-зеркало = обратный перевод итога
+    (иначе осталось бы от прежнего текста)."""
     c, mdb, mtb, msched, mclaude = client
-    mclaude.translate_only.return_value = {"translation": "Guten Tag"}
+    mclaude.translate_only.side_effect = [{"translation": "Guten Tag"}, {"translation": "Добрый день"}]
     init = make_init_data(TEST_USER)
     res = c.post("/api/ma/messages/123/translate-draft",
                  json={"text": "Hello, is it available?"},
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 200
-    mclaude.translate_only.assert_called_once_with(
+    assert mclaude.translate_only.call_args_list[0] == call(
         "Hello, is it available?", target_lang="de", source_lang=None)
+    assert mclaude.translate_only.call_args_list[1] == call("Guten Tag", target_lang="ru", source_lang="de")
     mdb.update_draft_guarded.assert_called_once_with(
-        123, de_answer="Guten Tag", status="edited")
+        123, de_answer="Guten Tag", status="edited", ru_answer="Добрый день", ru_translation="Добрый день")
 
 
 def test_translate_draft_defaults_to_db_draft(client):
@@ -308,7 +315,7 @@ def test_translate_draft_defaults_to_db_draft(client):
                  json={},
                  headers={"X-Telegram-Init-Data": init})
     assert res.status_code == 200
-    mclaude.translate_only.assert_called_once_with(
+    assert mclaude.translate_only.call_args_list[0] == call(
         "Antwort", target_lang="de", source_lang=None)
 
 
@@ -579,7 +586,7 @@ def test_edit_de_success(client):
     args, kwargs = mdb.update_draft_guarded.call_args
     assert kwargs["de_answer"] == "Neuer DE Text"
     assert kwargs["ru_translation"] == "Новый back-translation"
-    assert "ru_answer" not in kwargs  # ru_answer НЕ трогаем
+    assert kwargs["ru_answer"] == "Новый back-translation"  # вкладка «По-русски» не отстаёт от DE
     assert kwargs["status"] == "edited"
 
 
@@ -717,3 +724,76 @@ def test_send_translate_non_russian_source_keeps_ru_mirror(client):
     assert res.status_code == 200
     mclaude.translate_only.assert_called_once_with("Hello, still available?", target_lang="de", source_lang=None)
     mdb.update_draft_guarded.assert_called_once_with(123, de_answer="Guten Tag", status="edited")
+
+
+# ── Серверный языковой guard: не только кириллица (аудит 2026-12) ──────────────
+
+H = lambda: {"X-Telegram-Init-Data": make_init_data(TEST_USER)}  # noqa: E731
+
+
+def test_send_blocks_english_to_german_client_by_heuristic(client):
+    """Связный английский текст немецкому клиенту ловится без ИИ → 409 lang_guard."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(
+        de_answer="Hello, the item is still available and you can pick it up at the weekend.")
+    res = c.post("/api/ma/messages/123/send", headers=H())
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "lang_guard"
+    mclaude.detect_text_lang.assert_not_called()
+    msched.send_one.assert_not_called()
+
+
+def test_send_blocks_when_llm_detects_other_lang(client):
+    """Эвристика не уверена (короткий текст) → решает ИИ: другой язык → 409."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(de_answer="Sure, deal")
+    mclaude.detect_text_lang.return_value = {"lang": "en"}
+    res = c.post("/api/ma/messages/123/send", headers=H())
+    assert res.status_code == 409
+    assert "EN" in res.json()["detail"]["message"]
+    msched.send_one.assert_not_called()
+
+
+def test_send_fail_closed_when_lang_check_unavailable(client):
+    """ИИ недоступен и эвристика не уверена → без force не отправляем; с force — уходит."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(de_answer="Sure, deal")
+    mclaude.detect_text_lang.side_effect = RuntimeError("CLI down")
+    msched.send_one.return_value = {"kind": "ok", "message": "sent"}
+    res = c.post("/api/ma/messages/123/send", headers=H())
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "lang_guard"
+    msched.send_one.assert_not_called()
+    res = c.post("/api/ma/messages/123/send", json={"force": True}, headers=H())
+    assert res.status_code == 200
+    msched.send_one.assert_called_once_with(123)
+
+
+def test_send_und_text_not_blocked(client):
+    """Языково-нейтральный текст ('und': «Ok», числа) не блокируется."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(de_answer="Ok 👍")
+    mclaude.detect_text_lang.return_value = {"lang": "und"}
+    msched.send_one.return_value = {"kind": "ok", "message": "sent"}
+    assert c.post("/api/ma/messages/123/send", headers=H()).status_code == 200
+
+
+def test_send_reuses_lang_check_verdict(client):
+    """/lang-check подтвердил язык → /send не зовёт ИИ второй раз на тот же текст."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(de_answer="Passt, bis dann")
+    mclaude.detect_text_lang.return_value = {"lang": "de"}
+    msched.send_one.return_value = {"kind": "ok", "message": "sent"}
+    assert c.post("/api/ma/messages/123/lang-check", json={}, headers=H()).json()["match"] is True
+    assert c.post("/api/ma/messages/123/send", headers=H()).status_code == 200
+    assert mclaude.detect_text_lang.call_count == 1
+
+
+def test_regenerate_allowed_on_skipped(client):
+    """«Пропущено» — не финал: оператор передумал, регенерация идёт (раньше 500)."""
+    c, mdb, mtb, msched, mclaude = client
+    mdb.get_message.return_value = _full_msg_row(status="skipped")
+    msched.regenerate_draft.return_value = {"kind": "regenerated", "message": "ok"}
+    res = c.post("/api/ma/messages/123/regenerate", json={"strategy": "friend"}, headers=H())
+    assert res.status_code == 200
+    msched.regenerate_draft.assert_called_once()

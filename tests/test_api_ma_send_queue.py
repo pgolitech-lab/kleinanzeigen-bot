@@ -31,6 +31,7 @@ def env(tmp_path, monkeypatch):
 
     with patch("modules.tg_init_data.config") as mc, patch.object(api_ma, "telegram_bot") as mtb, \
          patch.object(api_ma.scheduler, "send_one", fake_send_one), \
+         patch.object(api_ma.claude, "detect_text_lang", return_value={"lang": "de"}), \
          patch.object(api_ma, "_LEARN_POOL", MagicMock()):
         mc.telegram_bot_token.return_value = TEST_BOT_TOKEN
         mc.telegram_authorized_ids.return_value = {"999"}

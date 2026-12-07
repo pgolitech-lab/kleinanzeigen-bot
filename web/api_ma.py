@@ -29,6 +29,7 @@ import config
 from modules import operator_lock, telegram_bot
 import scheduler
 from modules import claude
+from modules import guardrails
 from modules import drafts as drafts_mod
 from modules import claude_scout
 from modules import scout_runner
@@ -43,7 +44,7 @@ _CLOSED_STATUSES = {"skipped", "skipped_sold", "archived"}
 _SENT_STATUSES = frozenset(db.SENT_STATUSES)  # ушло клиенту (в т.ч. sent_external — с сайта)
 # Строка уже отвечена/закрыта: перезапись черновика затёрла бы отправленный клиенту текст
 # (инцидент аудита №45: «Предложить» переводил sent → edited и затирал de_answer).
-_ANSWERED_STATUSES = {"sent", "sent_debug", "sending", "send_queued", "skipped_sold", "archived"}
+_ANSWERED_STATUSES = frozenset(db.DRAFT_LOCKED_STATUSES)
 
 
 def _already_sent(row) -> bool:
@@ -875,6 +876,65 @@ def _wrong_lang_for_client(text: str, client_lang: "str | None") -> bool:
     return _mostly_cyrillic(text)
 
 
+# Вердикт ИИ «текст на языке клиента» помнит /lang-check (фронт зовёт его перед «Отправить»),
+# чтобы /send не звал Haiku второй раз на тот же текст. Ключ — (sha1 текста, язык), TTL 15 мин.
+_LANG_OK_TTL_SEC = 900
+_lang_ok_cache: "dict[tuple[str, str], float]" = {}
+_lang_ok_lock = threading.Lock()
+
+
+def _lang_key(text: str, lang: str) -> "tuple[str, str]":
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest(), (lang or "de").lower()
+
+
+def _remember_lang_ok(text: str, lang: str) -> None:
+    now = time.time()
+    with _lang_ok_lock:
+        for k in [k for k, at in _lang_ok_cache.items() if now - at > _LANG_OK_TTL_SEC]:
+            del _lang_ok_cache[k]
+        _lang_ok_cache[_lang_key(text, lang)] = now
+
+
+def _lang_ok_cached(text: str, lang: str) -> bool:
+    with _lang_ok_lock:
+        at = _lang_ok_cache.get(_lang_key(text, lang))
+    return at is not None and time.time() - at <= _LANG_OK_TTL_SEC
+
+
+def _lang_409(message: str) -> HTTPException:
+    # code — фронт отличает языковой отказ от «письмо уже ушло» и показывает галочку «Разрешаю…»
+    return HTTPException(409, {"message": message, "code": "lang_guard"})
+
+
+def _lang_guard(text: str, client_lang: "str | None", force: bool = False) -> None:
+    """Серверный языковой guard. ИНВАРИАНТ: клиенту не уходит текст не на его языке без явного
+    разрешения оператора (`force`). Уровни: письменность/слова (guardrails.language_verdict, без LLM)
+    → ИИ (Haiku, claude.detect_text_lang) только когда эвристика не уверена и вердикта нет в кэше
+    /lang-check. 'und' (числа, «Ok») не блокирует. Сбой проверки = НЕ отправляем (fail-closed)."""
+    if force:
+        return
+    lang = (client_lang or "de").strip().lower()
+    mismatch = (f"Текст, похоже, не на языке клиента ({lang.upper()}). "
+                "Переведите его или явно разрешите отправку «как есть».")
+    if _wrong_lang_for_client(text, lang):
+        raise _lang_409(mismatch)
+    verdict = guardrails.language_verdict(text, lang)
+    if verdict == "ok" or _lang_ok_cached(text, lang):
+        return
+    if verdict == "mismatch":
+        raise _lang_409(mismatch)
+    try:
+        detected = str(claude.detect_text_lang(text).get("lang") or "").strip().lower()[:3]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("языковой guard: проверка недоступна (%s) — без разрешения оператора не отправляю", e)
+        raise _lang_409("Не удалось проверить язык текста: ИИ сейчас недоступен. Если текст точно на языке "
+                        f"клиента ({lang.upper()}), явно разрешите отправку.")
+    if detected not in ("und", lang):
+        raise _lang_409(f"ИИ определил язык текста: {detected.upper() or '?'}, а клиент пишет: {lang.upper()}. "
+                        "Переведите или явно разрешите отправку.")
+    _remember_lang_ok(text, lang)
+
+
 class SendBody(BaseModel):
     # 'as_is' — отправить текст как есть; 'translate' — перевести на язык клиента и отправить
     mode: str = "as_is"
@@ -923,24 +983,33 @@ def ma_send(msg_id: int, body: "SendBody | None" = None,
         translated = (tr.get("translation", "") if isinstance(tr, dict) else str(tr)).strip()
         if not translated:
             raise HTTPException(500, "перевод вернулся пустым — отправка отменена")
-        if not b.force and _wrong_lang_for_client(translated, client_lang):
-            raise HTTPException(409, f"Перевод, похоже, не на языке клиента ({client_lang.upper()}) — "
-                                     "отправка отменена. Проверьте текст.")
+        _lang_guard(translated, client_lang, b.force)
         # Исходный RU-текст оператора сохраняем как зеркало для верификации (чужой язык в RU-поле не пишем)
         mirror = {"ru_answer": src_text, "ru_translation": src_text} if src_ru else {}
         _save_draft(msg_id, de_answer=translated, status="edited", **mirror)
     else:
         out_text = ((row["de_answer"] if "de_answer" in row.keys() else "") or "")
-        if not b.force and _wrong_lang_for_client(out_text, client_lang):
-            raise HTTPException(
-                409,
-                f"Текст, похоже, не на языке клиента ({client_lang.upper()}). "
-                "Подтвердите отправку «как есть» или выберите «Перевести и отправить».",
-            )
+        _lang_guard(out_text, client_lang, b.force)
 
     if b.delay_sec > 0:
         return _enqueue_send(msg_id, actor, b.delay_sec)
     return _send_now(msg_id, actor)
+
+
+def _close_pending_drafts(thread_id: str, before_id: "int | None" = None) -> "list[int]":
+    """Ответ клиенту ушёл — неотправленные черновики треда (pending/new/edited/approved) → 'skipped'.
+    before_id: закрыть только строки старше этого письма (обычная отправка: более новые входящие —
+    неотвеченные вопросы, их не трогаем); None — все (compose отвечает на весь тред). Возвращает id."""
+    cond, args = "", (thread_id,)
+    if before_id is not None:
+        cond, args = " AND id < ?", (thread_id, before_id)
+    where = ("gmail_thread_id=? AND direction='in'" + cond +
+             " AND status IN ('pending','new','edited','approved')")
+    with db.get_conn() as conn:
+        ids = [r["id"] for r in conn.execute(f"SELECT id FROM messages WHERE {where}", args).fetchall()]
+        if ids:
+            conn.execute(f"UPDATE messages SET status='skipped' WHERE {where}", args)
+    return ids
 
 
 def _send_now(msg_id: int, actor: str) -> "dict[str, Any]":
@@ -958,22 +1027,7 @@ def _send_now(msg_id: int, actor: str) -> "dict[str, Any]":
     # Та же логика, что в /threads/{id}/compose.
     fresh = db.get_message(msg_id)
     thread_id = (fresh["gmail_thread_id"] if fresh is not None else None) or None
-    closed_drafts: list[int] = []
-    if thread_id:
-        with db.get_conn() as conn:
-            stale = conn.execute(
-                "SELECT id FROM messages WHERE gmail_thread_id=? AND direction='in' "
-                "AND id < ? AND status IN ('pending','new','edited','approved')",
-                (thread_id, msg_id),
-            ).fetchall()
-            closed_drafts = [r["id"] for r in stale]
-            if closed_drafts:
-                conn.execute(
-                    "UPDATE messages SET status='skipped' WHERE gmail_thread_id=? "
-                    "AND direction='in' AND id < ? "
-                    "AND status IN ('pending','new','edited','approved')",
-                    (thread_id, msg_id),
-                )
+    closed_drafts = _close_pending_drafts(thread_id, before_id=msg_id) if thread_id else []
 
     telegram_bot._release_lock(msg_id, actor)
     invalidate_pipeline_cache()  # таймер отложенной отправки — не HTTP POST, middleware кэш не сбросит
@@ -1184,6 +1238,13 @@ def ma_translate_draft(msg_id: int, body: "TranslateDraftBody | None" = None,
         # RU-исходник оператора сохраняем как зеркало для верификации
         fields["ru_answer"] = src_text
         fields["ru_translation"] = src_text
+    else:
+        # Источник не русский (фолбэк на de_answer / текст оператора на языке клиента): RU-зеркало
+        # иначе осталось бы от прежнего текста — строим обратный перевод итогового текста.
+        ru_res = _translate_call(claude.translate_only, translated, target_lang="ru", source_lang=client_lang)
+        ru_back = (ru_res.get("translation", "") if isinstance(ru_res, dict) else str(ru_res)).strip()
+        fields["ru_answer"] = ru_back
+        fields["ru_translation"] = ru_back
     _save_draft(msg_id, **fields)
     return _message_review_dict(msg_id)
 
@@ -1221,6 +1282,8 @@ def ma_lang_check(msg_id: int, body: "LangCheckBody | None" = None,
 
     detected = (res.get("lang") or "und").lower()
     match = detected == "und" or detected == client_lang
+    if match:
+        _remember_lang_ok(text, client_lang)  # /send не будет звать ИИ повторно на тот же текст
     return {"detected_lang": detected, "client_lang": client_lang, "match": match}
 
 
@@ -1609,7 +1672,8 @@ def ma_edit_de(msg_id: int, body: EditTextBody,
     source_lang = _client_lang(row)
     ru_res = _translate_call(claude.translate_only, body.text, target_lang="ru", source_lang=source_lang)
     ru_back = ru_res.get("translation", "") if isinstance(ru_res, dict) else str(ru_res)
-    _save_draft(msg_id, de_answer=body.text, ru_translation=ru_back, status="edited")
+    # RU-вкладка («По-русски») должна совпадать с тем, что уйдёт клиенту, — обновляем обе RU-колонки
+    _save_draft(msg_id, de_answer=body.text, ru_answer=ru_back, ru_translation=ru_back, status="edited")
     return _message_review_dict(msg_id)
 
 
@@ -1689,6 +1753,8 @@ class ComposeSendBody(BaseModel):
     text: str = Field(..., min_length=1, max_length=4000, description="ru_text из ответа /compose-preview")
     final_text: str = Field(..., min_length=1, max_length=4000, description="итоговый текст клиенту — из превью, возможно отредактированный оператором")
     target_lang: str = Field(..., min_length=2, max_length=5, description="target_lang из ответа /compose-preview")
+    # явное разрешение оператора отправить несмотря на языковой mismatch / недоступную проверку
+    force: bool = False
 
 
 @router.post("/threads/{thread_id}/compose")
@@ -1710,9 +1776,8 @@ def ma_compose(thread_id: str, body: ComposeSendBody,
     # (оператор мог его поправить в превью), поэтому серверная кириллическая проверка — как в /send.
     last_in = next((r for r in reversed(history) if r["direction"] == "in"), None)
     client_lang = _client_lang(last_in) if last_in is not None else "de"
-    if _wrong_lang_for_client(body.final_text, client_lang):
-        raise HTTPException(409, f"Текст, похоже, не на языке клиента ({client_lang.upper()}) — отправка отменена. "
-                                 "Вернитесь к превью и проверьте перевод.")
+    # язык, на котором оператор осознанно просил написать («на английском: …»), приоритетнее языка клиента
+    _lang_guard(body.final_text, body.target_lang or client_lang, body.force)
     # Двойной тап «Отправить»: тот же текст в этом треде уже ушёл только что — второй раз не шлём
     with db.get_conn() as conn:
         dup = conn.execute(
@@ -1729,21 +1794,7 @@ def ma_compose(thread_id: str, body: ComposeSendBody,
 
     # Compose уже отправил клиенту — pending drafts в этом треде больше не нужны.
     # Без этого они висят в pipeline как «есть готовый черновик» бесконечно.
-    closed_drafts: list[int] = []
-    with db.get_conn() as conn:
-        rows = conn.execute(
-            "SELECT id FROM messages WHERE gmail_thread_id=? AND direction='in' "
-            "AND status IN ('pending','new','edited','approved')",
-            (thread_id,),
-        ).fetchall()
-        closed_drafts = [r["id"] for r in rows]
-        if closed_drafts:
-            conn.execute(
-                "UPDATE messages SET status='skipped' WHERE gmail_thread_id=? "
-                "AND direction='in' AND status IN ('pending','new','edited','approved')",
-                (thread_id,),
-            )
-
+    closed_drafts = _close_pending_drafts(thread_id)
 
     return {
         "ok": True,

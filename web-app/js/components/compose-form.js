@@ -115,12 +115,23 @@ export function buildComposeForm({ threadId, onSubmitComplete, onCancel, prefill
     if (!ok) return;
 
     confirmSendBtn.disabled = true; cancelBtn.disabled = true; translateBtn.disabled = true;
+    const post = force => api(`/api/ma/threads/${encodeURIComponent(threadId)}/compose`, {
+      timeoutMs: LLM_TIMEOUT_MS,
+      method: "POST",
+      body: { text: lastPreview.ru_text, final_text: finalText, target_lang: lastPreview.target_lang, force },
+    });
     try {
-      const res = await api(`/api/ma/threads/${encodeURIComponent(threadId)}/compose`, {
-        timeoutMs: LLM_TIMEOUT_MS,
-        method: "POST",
-        body: { text: lastPreview.ru_text, final_text: finalText, target_lang: lastPreview.target_lang },
-      });
+      let res;
+      try {
+        res = await post(false);
+      } catch (e) {
+        // Сервер не подтвердил язык текста (или ИИ-проверка недоступна): отправка только
+        // по явному разрешению оператора — инвариант языка.
+        if (e.code !== "lang_guard") throw e;
+        const allow = await tgConfirm(`${e.message}\n\nРазрешаю отправить этот текст как есть?`);
+        if (!allow) throw e;
+        res = await post(true);
+      }
       // Итог — по ответу сервера, а не «всегда ушло»: баннер нарисует экран треда.
       const outcome = sendOutcome(res);
       try {
