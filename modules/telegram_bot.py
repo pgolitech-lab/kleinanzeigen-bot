@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from modules.clock import utcnow
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -543,23 +544,6 @@ def _card_record(thread_id: str, chat: str, mid: int) -> None:
         _cards_save(cards)
 
 
-def _card_drop(thread_id: str, chat: str) -> None:
-    """Убрать прошлую карточку треда (удалить в Telegram — по возможности — и забыть)."""
-    if not thread_id:
-        return
-    ent = _card_get(thread_id, chat)
-    if not ent:
-        return
-    try:
-        _http_post_single("deleteMessage", {"chat_id": chat, "message_id": ent["mid"], "_kind": "card_drop"})
-    except Exception as e:  # старше 48 ч или уже удалена — не страшно, карточка просто останется в чате
-        logger.info("живая карточка: старую не удалить (chat=%s): %s", chat, e)
-    with _CARDS_LOCK:
-        cards = _cards_load()
-        (cards.get(thread_id) or {}).pop(str(chat), None)
-        _cards_save(cards)
-
-
 def _delete_old(chat: str, ent: Optional[dict[str, Any]]) -> None:
     """Удалить прежнюю карточку ПОСЛЕ того, как новая доставлена (иначе при сбое остаёмся без карточки)."""
     if not ent:
@@ -765,7 +749,7 @@ def mark_thread_busy(thread_id: Optional[str], kind: str, by: str = "?") -> None
         return
     with _BUSY_LOCK:
         entry = _THREAD_BUSY.setdefault(
-            thread_id, {"kinds": set(), "by": by, "since": datetime.utcnow().isoformat()})
+            thread_id, {"kinds": set(), "by": by, "since": utcnow().isoformat()})
         entry["kinds"].add(kind)
         entry["by"] = by
 
@@ -984,7 +968,7 @@ def check_llm_login_job() -> str:
     ok, msg = llm.status()
     st = _llm_login_state
     now = time.time()
-    checked_at = datetime.utcnow().isoformat(timespec="seconds")
+    checked_at = utcnow().isoformat(timespec="seconds")
     if ok:
         if not st["ok"] and _notify_sent("🟩 <b>Подписка Claude снова подключена</b> — генерация ответов работает."):
             logger.info("LLM: вход в подписку восстановлен")
@@ -1130,15 +1114,56 @@ _HELP_TEXT = (
 )
 
 
-def set_bot_commands() -> None:
-    """Команды бота в меню «/» (с русскими описаниями)."""
+def set_bot_commands() -> bool:
+    """Команды бота в меню «/» (с русскими описаниями). True — Telegram принял."""
     try:
         _http_post_single("setMyCommands", {"commands": [
             {"command": "inbox", "description": "Кто ждёт ответа"},
             {"command": "help", "description": "Что умеет бот"},
         ]})
+        return True
     except Exception:
         logger.exception("setMyCommands fail")
+        return False
+
+
+def _startup_setup_once() -> bool:
+    """Одна попытка стартовой настройки: Menu Button во всех чатах + команды.
+    True — всё принято Telegram'ом."""
+    chats = len(config.telegram_operator_dm_ids() or [config.telegram_chat_id()])
+    menu_ok = set_menu_button() == chats
+    cmds_ok = set_bot_commands()
+    return menu_ok and cmds_ok
+
+
+def startup_setup(attempts: int = 8, delay_sec: float = 20.0,
+                  background: bool = True) -> Optional[threading.Thread]:
+    """Menu Button и команды бота при старте — с повторами.
+
+    После ребута сеть/DNS бывают не готовы (gaierror), и раньше единственная попытка
+    молча проваливалась: кнопка «Входящие» оставалась со старым адресом до следующего
+    рестарта. Повторяем attempts раз с паузой delay_sec в фоновом потоке — старт
+    сервиса (scheduler, FastAPI) не ждёт Telegram."""
+    def _run() -> None:
+        for i in range(1, max(1, attempts) + 1):
+            try:
+                if _startup_setup_once():
+                    if i > 1:
+                        logger.info("Стартовая настройка Telegram прошла с попытки %d", i)
+                    return
+            except Exception:
+                logger.exception("startup_setup: попытка %d упала", i)
+            if i < attempts:
+                time.sleep(delay_sec)
+        logger.error("Стартовая настройка Telegram не удалась за %d попыток — "
+                     "Menu Button/команды могут быть устаревшими", attempts)
+
+    if not background:
+        _run()
+        return None
+    t = threading.Thread(target=_run, name="tg-startup-setup", daemon=True)
+    t.start()
+    return t
 
 
 def _authorized(user_id: Any) -> bool:

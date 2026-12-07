@@ -142,6 +142,38 @@ def test_detected_sales_evidence_translated_and_cached(client):
     assert mcl.translate_only.call_count == 1  # кириллица не переводится, повтор — из кэша
 
 
+def test_detected_sales_slow_translation_does_not_block_screen(client, monkeypatch):
+    """Медленный перевод цитат не держит экран: отдаём оригинал, перевод доезжает в кэш фоном."""
+    import threading
+    c, mdb = client
+    from web import api_ma
+    api_ma._EVIDENCE_RU.clear()
+    api_ma._EVIDENCE_INFLIGHT.clear()
+    monkeypatch.setattr(api_ma, "EVIDENCE_WAIT_SEC", 0.05)
+    det = dict(id=21, gmail_thread_id="t", confidence="high", sold_price_eur=300, detected_ad_title="X",
+               detected_sold_at=None, evidence="Ich nehme es", thread_ad_title="X",
+               thread_ad_price="350 €", buyer_display_name="B", buyer_name="b", account_name="a")
+    mdb.list_pending_detections.return_value = [_row(**det)]
+    gate = threading.Event()
+
+    def slow(*a, **k):
+        gate.wait(5)
+        return {"translation": "Беру"}
+    with patch("web.api_ma.claude") as mcl:
+        mcl.translate_only.side_effect = slow
+        first = c.get("/api/ma/detected-sales", headers=H()).json()["items"][0]
+        assert first["evidence_ru"] is None and first["evidence"] == "Ich nehme es"
+        c.get("/api/ma/detected-sales", headers=H())          # повтор не плодит второй перевод
+        assert mcl.translate_only.call_count == 1
+        gate.set()
+        for _ in range(100):
+            if 21 in api_ma._EVIDENCE_RU:
+                break
+            threading.Event().wait(0.02)
+        again = c.get("/api/ma/detected-sales", headers=H()).json()["items"][0]
+    assert again["evidence_ru"] == "Беру" and mcl.translate_only.call_count == 1
+
+
 def test_repeat_sold_on_answered_thread_is_idempotent(client):
     """Двойной тап «Продано» на отвеченном треде: вторая продажа не создаётся (already:true)."""
     c, mdb = client

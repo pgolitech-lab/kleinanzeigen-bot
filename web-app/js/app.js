@@ -23,7 +23,10 @@ function applyStartParam() {
   const m = sp.match(/^([a-z]+)(?:_(.+))?$/);
   if (m) {
     const [, screen, id] = m;
-    location.hash = id ? `#/${screen}/${encodeURIComponent(id)}` : `#/${screen}`;
+    const target = id ? `#/${screen}/${encodeURIComponent(id)}` : `#/${screen}`;
+    // replace: стартовая «пустая» запись истории не нужна — «Назад» с экрана из ссылки
+    // бота ведёт к родителю раздела (router.parentOf), а не на безымянный корень
+    try { location.replace(target); } catch (e) { location.hash = target; }
   }
 }
 

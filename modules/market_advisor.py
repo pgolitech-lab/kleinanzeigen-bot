@@ -29,6 +29,7 @@ import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Iterable, Optional
 from zoneinfo import ZoneInfo
 
@@ -386,7 +387,7 @@ class _Ctx:
     """Снимок данных на один вызов: наши объявления, рынок, письма. Без кэша между вызовами."""
 
     def __init__(self, now: Optional[datetime] = None) -> None:
-        self.now = now or datetime.utcnow()
+        self.now = now or utcnow()
         self.cache: dict[str, Any] = {}
         db_market.ensure_schema()
         with get_conn() as conn:
@@ -943,7 +944,7 @@ def run_rank_check(force: bool = False, max_queries: int = RANK_MAX_QUERIES,
     db_market.ensure_schema()
     if not force:
         recent = [r for r in db_market.runs_since(
-            (datetime.utcnow() - timedelta(hours=RANK_MIN_INTERVAL_H)).isoformat()) if r["source"] == "market"]
+            (utcnow() - timedelta(hours=RANK_MIN_INTERVAL_H)).isoformat()) if r["source"] == "market"]
         if recent:
             res["skipped"] = f"последний прогон {recent[0]['started_at'][:16]} UTC — рано"
             return res
@@ -962,7 +963,7 @@ def run_rank_check(force: bool = False, max_queries: int = RANK_MAX_QUERIES,
     try:
         with httpx.Client(headers=scout._HEADERS, timeout=30.0, follow_redirects=True) as client:
             for q in queries:
-                started = datetime.utcnow().isoformat()
+                started = utcnow().isoformat()
                 stats: dict[str, Any] = {"pages": 0}
                 qd = {"id": q["id"], "kind": "part", "category": q["category"], "keywords": q["keywords"],
                       "max_pages": min(int(q["max_pages"] or RANK_MAX_PAGES), RANK_MAX_PAGES)}
@@ -1446,7 +1447,7 @@ def duplicates_report(now: Optional[datetime] = None, _ctx: Optional[_Ctx] = Non
 
 def next_repost_window(now_utc: Optional[datetime] = None) -> dict[str, Any]:
     """Ближайшее окно вс–ср 16–19 ч по Берлину. {"now": bool, "start", "end" (Берлин ISO), "label_ru"}."""
-    now_u = now_utc or datetime.utcnow()
+    now_u = now_utc or utcnow()
     if now_u.tzinfo is None:
         now_u = now_u.replace(tzinfo=ZoneInfo("UTC"))  # naive = UTC (как всё в БД)
     now_b = now_u.astimezone(BERLIN)
@@ -2034,7 +2035,7 @@ def _seat_refresh_run(phrases: list[str]) -> None:
             _seat_state["done"] = i + 1
     finally:
         _seat_state["running"] = False
-        _seat_state["finished_at"] = datetime.utcnow().isoformat(timespec="seconds")
+        _seat_state["finished_at"] = utcnow().isoformat(timespec="seconds")
         _seat_lock.release()
         if _seat_state["errors"] and len(_seat_state["errors"]) == len(phrases):
             logger.error("market: живая выдача по сиденьям недоступна: %s", "; ".join(_seat_state["errors"])[:500])
@@ -2058,7 +2059,7 @@ def start_seat_refresh(phrases: Iterable[str], force: bool = False) -> dict[str,
         logger.debug("market: scout_runner недоступен", exc_info=True)
     if not _seat_lock.acquire(blocking=False):
         return {"started": False, "reason": "running", "due": len(due)}
-    _seat_state.update(running=True, started_at=datetime.utcnow().isoformat(timespec="seconds"),
+    _seat_state.update(running=True, started_at=utcnow().isoformat(timespec="seconds"),
                        finished_at=None, done=0, total=len(due), errors=[])
     try:
         threading.Thread(target=_seat_refresh_run, args=(due,), name="market-seats", daemon=True).start()

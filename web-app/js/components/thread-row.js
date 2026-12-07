@@ -95,7 +95,7 @@ export function threadRow(t, opts = {}) {
       if (b?.summary_ru) preview = b.summary_ru;
     } catch (e) { /* бриф битый — без превью */ }
   }
-  rw.querySelector(".r-msg").textContent = preview || (waitingUs ? "ждёт ответа" : "ждём клиента");
+  rw.querySelector(".r-msg").textContent = preview || (waitingUs ? "ждёт ответа" : "жду клиента");
   const r3 = rw.querySelector(".r3");
   if (t.is_autopilot) {
     const ap = el(`<span class="pill-ap"></span>`);
@@ -105,7 +105,8 @@ export function threadRow(t, opts = {}) {
   } else if (waitingUs && t.pending_drafts_count > 0) {
     const p = el(`<span class="pill-draft"></span>`);
     p.appendChild(icon("spark"));
-    p.append("готов");
+    p.append("черновик");
+    p.title = "ИИ подготовил черновик ответа";
     r3.appendChild(p);
   } else if (t.operator_unread) {
     r3.appendChild(el(`<span class="dot-unread"></span>`));
@@ -139,11 +140,23 @@ export function threadRow(t, opts = {}) {
     b.addEventListener("click", e => { e.stopPropagation(); close(); fn(t); });
     acts.appendChild(b);
   };
-  addAct("ra-later", "clock", "Жду", waitingUs ? opts.onWait : null);
+  addAct("ra-later", "clock", "Жду клиента", waitingUs ? opts.onWait : null);
   addAct("ra-sold", "sold", "Продано", opts.onSold);
   rw.style.setProperty("--n", String(acts.children.length));
 
   function close() { rw.classList.remove("open"); }
+  // Видимая кнопка «⋯» — те же действия, что по свайпу (свайп сам по себе не найти)
+  if (acts.children.length && !opts.selecting) {
+    const more = el(`<button class="row-more" type="button" aria-label="Действия: жду клиента, продано">⋯</button>`);
+    more.addEventListener("pointerdown", e => e.stopPropagation());
+    more.addEventListener("click", e => {
+      e.stopPropagation();
+      const open = !rw.classList.contains("open");
+      rw.parentElement?.querySelectorAll(".rw.open").forEach(o => o.classList.remove("open"));
+      rw.classList.toggle("open", open);
+    });
+    rw.querySelector(".r1").appendChild(more);
+  }
   bindSwipe(rw, row, acts, opts);
   row.addEventListener("click", () => {
     if (rw.dataset.swiped) return;

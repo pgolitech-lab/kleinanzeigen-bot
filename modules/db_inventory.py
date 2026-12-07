@@ -15,6 +15,7 @@
 
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from modules.clock import utcnow
 from typing import Any, Iterable, Optional
 
 import database
@@ -181,7 +182,7 @@ def ensure_schema() -> None:
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 def norm_ts(value: Optional[str]) -> str:
@@ -304,23 +305,17 @@ def list_products(include_archived: bool = False, include_non_stock: bool = Fals
         """).fetchall()
 
 
-def products_by_key(match_key: str) -> list[sqlite3.Row]:
-    ensure_schema()
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT * FROM inv_products WHERE match_key = ? AND archived_at IS NULL ORDER BY id",
-            (match_key,),
-        ).fetchall()
-
-
 def stock_qty(product_id: int, conn: Optional[sqlite3.Connection] = None) -> int:
     """Остаток с начала учёта (0, если учёт не начат — смотрите stock_tracked)."""
-    sql = f"SELECT {_qty_sql('?1')} AS q"
+    # именованный параметр: id встречается в выражении дважды (нумерованный ?1 с кортежем
+    # запрещён с Python 3.14)
+    sql = f"SELECT {_qty_sql(':pid')} AS q"
+    args = {"pid": int(product_id)}
     if conn is not None:
-        return int(conn.execute(sql, (int(product_id),)).fetchone()["q"])
+        return int(conn.execute(sql, args).fetchone()["q"])
     ensure_schema()
     with get_conn() as c:
-        return int(c.execute(sql, (int(product_id),)).fetchone()["q"])
+        return int(c.execute(sql, args).fetchone()["q"])
 
 
 # ─── объявления ───────────────────────────────────────────────────────────────
@@ -406,7 +401,7 @@ def add_movement(*, product_id: int, kind: str, qty: int, occurred_at: Optional[
         raise ValueError(f"слишком большое количество: {abs(qty)} шт. (максимум {MAX_QTY})")
     if kind in ("receipt", "writeoff", "adjust") and source == "manual":
         when = norm_ts(occurred_at)
-        if when > (datetime.utcnow() + timedelta(days=1)).isoformat():
+        if when > (utcnow() + timedelta(days=1)).isoformat():
             raise ValueError(f"дата {when[:10]} в будущем")
     if kind == "receipt" and qty <= 0:
         raise ValueError("приход должен быть > 0")
@@ -509,14 +504,6 @@ def kit_components(kit_product_id: int) -> list[sqlite3.Row]:
             "SELECT k.component_product_id, k.qty, p.title, p.list_price_eur, p.stock_tracked "
             "FROM inv_kit_components k JOIN inv_products p ON p.id = k.component_product_id "
             "WHERE k.kit_product_id = ? ORDER BY k.component_product_id", (int(kit_product_id),)).fetchall()
-
-
-def kits_containing(component_product_id: int) -> list[int]:
-    ensure_schema()
-    with get_conn() as conn:
-        return [r[0] for r in conn.execute(
-            "SELECT kit_product_id FROM inv_kit_components WHERE component_product_id = ?",
-            (int(component_product_id),))]
 
 
 def set_kit_components(kit_product_id: int, components: list[tuple[int, int]]) -> None:
@@ -630,12 +617,6 @@ def list_open_questions() -> list[sqlite3.Row]:
         """).fetchall()
 
 
-def get_question(question_id: int) -> Optional[sqlite3.Row]:
-    ensure_schema()
-    with get_conn() as conn:
-        return conn.execute("SELECT * FROM inv_link_questions WHERE id = ?", (int(question_id),)).fetchone()
-
-
 def close_question(question_id: int, resolution: str, conn: Optional[sqlite3.Connection] = None) -> bool:
     if resolution not in ("same", "different"):
         raise ValueError(f"неизвестный ответ: {resolution}")
@@ -743,12 +724,6 @@ def archive_product(product_id: int, archived: bool = True) -> None:
                            (_now() if archived else None, _now(), int(product_id)))
     if cur.rowcount == 0:
         raise ValueError(f"товар {product_id} не найден")
-
-
-def known_ad_ids() -> set[str]:
-    ensure_schema()
-    with get_conn() as conn:
-        return {r["ad_id"] for r in conn.execute("SELECT ad_id FROM inv_listings")}
 
 
 def thread_ids_with_sale() -> set[str]:

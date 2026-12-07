@@ -54,11 +54,3 @@ def plz_to_bundesland(plz: Optional[str]) -> Optional[str]:
         return None
     return _PREFIX_TO_LAND.get(digits[:2])
 
-
-# Все земли в порядке (для UI-фильтров)
-BUNDESLAENDER: list[str] = [
-    "Baden-Württemberg", "Bayern", "Berlin", "Brandenburg", "Bremen",
-    "Hamburg", "Hessen", "Mecklenburg-Vorpommern", "Niedersachsen",
-    "Nordrhein-Westfalen", "Rheinland-Pfalz", "Saarland", "Sachsen",
-    "Sachsen-Anhalt", "Schleswig-Holstein", "Thüringen",
-]

@@ -11,6 +11,7 @@ import logging
 import sqlite3
 import threading
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Iterable, Optional
 
 from database import get_conn, transaction
@@ -22,7 +23,7 @@ SERP_RETENTION_DAYS = 120
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 def ensure_market_schema(conn: sqlite3.Connection) -> None:
@@ -131,13 +132,6 @@ def ensure_schema() -> None:
         with transaction() as conn:
             ensure_market_schema(conn)
         _schema_ready.add(key)
-
-
-def table_exists(name: str) -> bool:
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
-        ).fetchone() is not None
 
 
 # --- ИСТОРИЯ ЦЕН ---
@@ -309,7 +303,7 @@ def last_serp_seen(ad_ids: Iterable[str]) -> dict[str, str]:
 def purge_old_serp(days: int = SERP_RETENTION_DAYS) -> int:
     """Удалить снимки выдачи старше days. Возвращает число удалённых прогонов."""
     ensure_schema()
-    cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+    cutoff = (utcnow() - timedelta(days=days)).isoformat()
     with transaction() as conn:
         ids = [r["id"] for r in conn.execute("SELECT id FROM market_runs WHERE started_at < ?", (cutoff,))]
         for i in range(0, len(ids), 500):
@@ -353,13 +347,6 @@ def list_market_queries(only_enabled: bool = True) -> list[dict[str, Any]]:
     sql += " ORDER BY id"
     with get_conn() as conn:
         return [dict(r) for r in conn.execute(sql)]
-
-
-def set_market_query_enabled(query_id: int, enabled: bool) -> None:
-    ensure_schema()
-    with get_conn() as conn:
-        conn.execute("UPDATE market_queries SET enabled=?, updated_at=? WHERE id=?",
-                     (1 if enabled else 0, _now(), int(query_id)))
 
 
 def touch_market_query(query_id: int) -> None:
@@ -418,7 +405,7 @@ def cache_get(cache_key: str, max_age_days: Optional[float] = None) -> Optional[
         return None
     if max_age_days is not None:
         try:
-            age = datetime.utcnow() - datetime.fromisoformat(r["created_at"])
+            age = utcnow() - datetime.fromisoformat(r["created_at"])
         except ValueError:
             return None
         if age > timedelta(days=max_age_days):

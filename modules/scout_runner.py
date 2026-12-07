@@ -5,6 +5,7 @@
 import logging
 import threading
 from datetime import datetime
+from modules.clock import utcnow
 from typing import Any, Optional
 
 import config
@@ -34,7 +35,7 @@ def start(query_ids: Optional[list[int]] = None) -> bool:
         if _state["running"]:
             return False
         _state["running"] = True
-        _state["started_at"] = datetime.utcnow().isoformat()
+        _state["started_at"] = utcnow().isoformat()
         _state["summary"] = None
     threading.Thread(target=_run, args=(query_ids,), daemon=True).start()
     return True

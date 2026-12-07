@@ -7,6 +7,7 @@ import random
 import re
 import zoneinfo
 from datetime import datetime
+from modules.clock import utcnow
 from typing import Any, Optional
 
 import config
@@ -114,7 +115,7 @@ def _send_auto_ack(
     try:
         berlin_hour = datetime.now(zoneinfo.ZoneInfo("Europe/Berlin")).hour
     except Exception:
-        berlin_hour = datetime.utcnow().hour  # fallback
+        berlin_hour = utcnow().hour  # fallback
     excuse = random.choice(AUTO_ACK_EXCUSES)
 
     try:

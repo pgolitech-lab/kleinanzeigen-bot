@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import zoneinfo
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Optional
 
 import config
@@ -77,7 +78,7 @@ def find_overdue(now_utc: Optional[datetime] = None,
     Срок = created_at + порог (горячее — sla_hot_reply_minutes, обычное —
     sla_reply_minutes, ночью переносится на утро). since по умолчанию — now минус
     два интервала джоба."""
-    now = now_utc or datetime.utcnow()
+    now = now_utc or utcnow()
     since = since_utc or (now - timedelta(minutes=2 * CHECK_MINUTES))
     normal_min = _int_setting("sla_reply_minutes", 30)
     hot_min = _int_setting("sla_hot_reply_minutes", 10)
@@ -137,7 +138,7 @@ def sla_reminders_job(now_utc: Optional[datetime] = None) -> str:
         return "sla: выключено"
     global _LAST_RUN
     from modules import telegram_bot
-    now = now_utc or datetime.utcnow()
+    now = now_utc or utcnow()
     overdue = find_overdue(now, _LAST_RUN)
     if not overdue:
         _LAST_RUN = now
@@ -161,7 +162,7 @@ def sla_reminders_job(now_utc: Optional[datetime] = None) -> str:
     ids = [it["id"] for it in overdue]
     _REMINDED.update(ids)
     if _has_column("sla_reminded_at"):
-        stamp = datetime.utcnow().isoformat()
+        stamp = utcnow().isoformat()
         for mid in ids:
             db.update_message(mid, sla_reminded_at=stamp)
     return f"sla: напомнили про {len(ids)}"

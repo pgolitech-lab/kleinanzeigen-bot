@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Optional
 
 from database import DB_PATH, SENT_STATUSES, get_conn, norm_name, transaction
@@ -27,7 +28,7 @@ def close_thread(gmail_thread_id: str, closed_by: Optional[str] = None) -> None:
             "VALUES (?, ?, ?) "
             "ON CONFLICT(gmail_thread_id) DO UPDATE SET "
             "closed_at = excluded.closed_at, closed_by = excluded.closed_by",
-            (gmail_thread_id, datetime.utcnow().isoformat(), closed_by),
+            (gmail_thread_id, utcnow().isoformat(), closed_by),
         )
 
 
@@ -67,7 +68,7 @@ def mark_thread_waiting(gmail_thread_id: str, marked_by: Optional[str] = None) -
             "VALUES (?, ?, ?) "
             "ON CONFLICT(gmail_thread_id) DO UPDATE SET "
             "marked_at = excluded.marked_at, marked_by = excluded.marked_by",
-            (gmail_thread_id, datetime.utcnow().isoformat(), marked_by),
+            (gmail_thread_id, utcnow().isoformat(), marked_by),
         )
 
 
@@ -128,9 +129,6 @@ def should_reopen_closed_thread(gmail_thread_id: str) -> bool:
 
 # --- NEGOTIATION STATE (Track B) ---
 
-NEGOTIATION_PHASES = {"opening", "negotiating", "closing", "escalated", "stopped"}
-NEGOTIATION_MODES = {"manual", "auto"}
-
 # Колонки negotiation_state, которые разрешено писать через upsert (кроме PK/updated_at).
 _NEG_STATE_COLS = {
     "phase", "mode", "list_price_eur", "floor_eur",
@@ -156,7 +154,7 @@ def upsert_negotiation_state(gmail_thread_id: str, **fields: Any) -> None:
     if not gmail_thread_id:
         return
     known = {k: v for k, v in fields.items() if k in _NEG_STATE_COLS}
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     # Один атомарный UPSERT вместо INSERT OR IGNORE + UPDATE на каждую колонку.
     cols = list(known)
     insert_cols = ", ".join(["gmail_thread_id", "updated_at", *cols])
@@ -205,7 +203,7 @@ def set_thread_flags(
         fields["is_pinned"] = is_pinned
     if operator_unread is not None:
         fields["operator_unread"] = operator_unread
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     # Один атомарный UPSERT: новые строки получают DEFAULT 0 для непереданных флагов.
     cols = list(fields)
     insert_cols = ", ".join(["gmail_thread_id", "updated_at", *cols])
@@ -240,7 +238,7 @@ def mark_processed(
             "VALUES (?, ?, ?, ?) "
             "ON CONFLICT(gmail_message_id) DO UPDATE SET "
             "processed_at = excluded.processed_at, reason = excluded.reason",
-            (gmail_message_id, account_id, datetime.utcnow().isoformat(), reason),
+            (gmail_message_id, account_id, utcnow().isoformat(), reason),
         )
 
 
@@ -253,7 +251,7 @@ def known_message_ids_since(since_days: int = 3) -> set[str]:
     Используется в orphan-recovery scan: всё что НЕ в этом set-е и помечено в
     Gmail как Seen — потенциальный сирота.
     """
-    cutoff_iso = (datetime.utcnow() - timedelta(days=since_days)).isoformat()
+    cutoff_iso = (utcnow() - timedelta(days=since_days)).isoformat()
     out: set[str] = set()
     with get_conn() as conn:
         for r in conn.execute(
@@ -268,32 +266,6 @@ def known_message_ids_since(since_days: int = 3) -> set[str]:
         ).fetchall():
             out.add(r["gmail_message_id"])
     return out
-
-
-def append_extra_note(message_id: int, note: str) -> None:
-    """Дописать строку в messages.extra_notes (с timestamp в начале).
-
-    Используется при `💸 Своя цена` / `📝 Своя инструкция` чтобы лог операторских
-    директив был виден в карточке ревью.
-    """
-    note = (note or "").strip()
-    if not note:
-        return
-    timestamp = datetime.utcnow().strftime("%H:%M")
-    new_line = f"{timestamp} {note}"
-    # Read-modify-write под блокировкой записи — параллельная заметка не потеряется.
-    with transaction() as conn:
-        row = conn.execute(
-            "SELECT extra_notes FROM messages WHERE id = ?", (message_id,),
-        ).fetchone()
-        if not row:
-            return
-        existing = (row["extra_notes"] or "").strip()
-        combined = (existing + "\n" + new_line) if existing else new_line
-        conn.execute(
-            "UPDATE messages SET extra_notes = ? WHERE id = ?",
-            (combined, message_id),
-        )
 
 
 def find_by_gmail_message_id(gmail_message_id: str) -> Optional[sqlite3.Row]:
@@ -330,7 +302,7 @@ def has_recent_identical_incoming(
     norm = _normalize_body(de_client)
     if not norm:
         return False
-    cutoff = (datetime.utcnow() - timedelta(hours=float(within_hours))).isoformat()
+    cutoff = (utcnow() - timedelta(hours=float(within_hours))).isoformat()
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT de_client FROM messages "
@@ -354,8 +326,8 @@ def find_reminder_candidates(after_days: float) -> list[sqlite3.Row]:
     а реальное время — старым) и на dual-purpose row'ах (в одной строке incoming
     + наш sent-ответ имеют разные таймстампы и должны учитываться как 2 события).
     """
-    cutoff = (datetime.utcnow() - timedelta(days=float(after_days))).isoformat()
-    now_iso = datetime.utcnow().isoformat()
+    cutoff = (utcnow() - timedelta(days=float(after_days))).isoformat()
+    now_iso = utcnow().isoformat()
     sql = """
         WITH events AS (
             -- incoming-события: строки с письмом клиента
@@ -489,7 +461,11 @@ def list_clients() -> list[sqlite3.Row]:
     sql = """
         WITH b AS (
             SELECT buyer_name, direction, ad_id, gmail_thread_id, created_at, cost_usd,
-                   status, buyer_display_name,
+                   status, buyer_display_name, ad_title,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY buyer_name
+                       ORDER BY (ad_title IS NULL OR ad_title = ''), id DESC
+                   ) AS rn_ad,
                    ROW_NUMBER() OVER (PARTITION BY buyer_name ORDER BY id DESC) AS rn,
                    ROW_NUMBER() OVER (
                        PARTITION BY buyer_name
@@ -506,6 +482,8 @@ def list_clients() -> list[sqlite3.Row]:
             SUM(CASE WHEN direction = 'in' THEN 1 ELSE 0 END) AS msg_count,
             MAX(CASE WHEN direction = 'in' THEN created_at END) AS last_at,
             MAX(CASE WHEN rn = 1 THEN status END) AS last_status,
+            MAX(CASE WHEN rn_ad = 1 THEN ad_title END) AS last_ad_title,
+            GROUP_CONCAT(DISTINCT ad_title) AS ad_titles,
             COALESCE(SUM(CASE WHEN direction = 'in' THEN cost_usd END), 0) AS total_cost
         FROM b
         GROUP BY buyer_name
@@ -774,55 +752,6 @@ def pipeline_threads() -> list[sqlite3.Row]:
         return conn.execute(sql).fetchall()
 
 
-def list_threads() -> list[sqlite3.Row]:
-    """Сводка по тредам: для каждого gmail_thread_id — последний статус,
-    кол-во сообщений, время последнего, заголовок объявления, имя покупателя.
-    Сортировка: новые треды первыми (по last_at).
-    Треды без gmail_thread_id (пустая строка) не попадают.
-    """
-    sql = """
-        SELECT
-            m.gmail_thread_id AS thread_id,
-            COUNT(*) AS msg_count,
-            MAX(m.created_at) AS last_at,
-            (SELECT status FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-             ORDER BY s.id DESC LIMIT 1) AS last_status,
-            (SELECT ad_title FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND ad_title IS NOT NULL AND ad_title != ''
-             ORDER BY s.id DESC LIMIT 1) AS ad_title,
-            (SELECT ad_url FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND ad_url IS NOT NULL AND ad_url != ''
-             ORDER BY s.id DESC LIMIT 1) AS ad_url,
-            (SELECT ad_price FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND ad_price IS NOT NULL AND ad_price != ''
-             ORDER BY s.id DESC LIMIT 1) AS ad_price,
-            (SELECT buyer_name FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND direction = 'in'
-             ORDER BY s.id DESC LIMIT 1) AS buyer_name,
-            (SELECT buyer_display_name FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND direction = 'in'
-               AND buyer_display_name IS NOT NULL
-             ORDER BY s.id DESC LIMIT 1) AS buyer_display_name,
-            (SELECT seller_name FROM messages s
-             WHERE s.gmail_thread_id = m.gmail_thread_id
-               AND seller_name IS NOT NULL
-             ORDER BY s.id DESC LIMIT 1) AS seller_name
-        FROM messages m
-        WHERE m.gmail_thread_id IS NOT NULL AND m.gmail_thread_id != ''
-        GROUP BY m.gmail_thread_id
-        ORDER BY last_at DESC
-    """
-    with get_conn() as conn:
-        return conn.execute(sql).fetchall()
-
-
-
 # --- CLIENT PROFILES ---
 
 def get_client_profile(buyer_email: str) -> Optional[sqlite3.Row]:
@@ -893,7 +822,7 @@ def upsert_client_dossier(
     name_key = _dossier_name_key(display_name, emails)
     if facts_json is not None and not isinstance(facts_json, str):
         facts_json = _json.dumps(facts_json, ensure_ascii=False)
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with transaction() as conn:
         row = None
         if emails:

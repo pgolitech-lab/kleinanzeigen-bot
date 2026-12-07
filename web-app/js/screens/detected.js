@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { el, setLoading, setError, eur, berlinTime, invalidateSoldToday } from "../utils.js";
 import { confirmSheet } from "../components/sheet.js";
 import { toast } from "../components/kit.js";
+import { setDetectedCount } from "./pipeline.js";
 
 const CONF = {
   high: ["good", "точно"],
@@ -46,7 +47,16 @@ function card(d, onDone) {
   c.querySelector(".det-meta").textContent = meta.join(" · ");
   const q = c.querySelector(".det-q");
   const quote = d.evidence_ru || d.evidence;
-  if (quote) q.textContent = `«${quote}»`; else q.remove();
+  if (quote) {
+    q.textContent = `«${quote}»`;
+    // перевод ещё не готов (или не удался) — честно говорим, что это оригинал
+    if (d.evidence_ru_failed) {
+      const note = document.createElement("small");
+      note.className = "det-q-note";
+      note.textContent = " оригинал — перевод появится при следующем открытии";
+      q.appendChild(note);
+    }
+  } else q.remove();
 
   const input = c.querySelector("input");
   if (d.sold_price_eur != null) input.value = String(d.sold_price_eur);
@@ -114,10 +124,11 @@ export async function render(mount) {
   }
 
   function paintEmpty() {
-    list.replaceChildren(el(`<div class="empty"><p>Всё проверено — новых находок нет.</p></div>`));
+    list.replaceChildren(el(`<div class="empty"><p>Всё проверено — новых найденных продаж нет.</p></div>`));
   }
 
   function paintHead() {
+    setDetectedCount(items.length);  // бейдж сегмента «Найденные» = число карточек на экране
     head.replaceChildren();
     const sure = items.filter(x => x.confidence === "high" && x.sold_price_eur != null);
     const t = el(`<div class="lsec"><span>На проверку</span><i></i></div>`);

@@ -29,8 +29,8 @@ function summary(d, onReload) {
   const parts = [];
   if (r.running) parts.push(`🔄 Обновляю с Kleinanzeigen в фоне (${r.done ?? 0} из ${r.total ?? "?"})…`);
   else if (r.reason === "scout_running") parts.push("Сейчас идёт разведка scout — живую выдачу обновлю позже");
-  if (h.stale && h.reason) parts.push(`Данные scout: ${h.reason}`);
-  else if (h.age_days != null) parts.push(`Данные scout: ${ageRu(h.age_days)}`);
+  if (h.stale && h.reason) parts.push(`Данные рынка: ${h.reason}`);
+  else if (h.age_days != null) parts.push(`Данные рынка: ${ageRu(h.age_days)}`);
   if (r.errors?.length && !r.running) parts.push("Kleinanzeigen ответил не на все запросы — показаны накопленные данные");
   age.textContent = parts.join(" · ");
   if (!parts.length) age.remove();

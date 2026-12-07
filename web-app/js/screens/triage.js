@@ -10,7 +10,7 @@
 // язык» — отправка отсюда запрещена, только через переписку.
 import { api, LLM_TIMEOUT_MS } from "../api.js";
 import { postSend, announceSend } from "../components/send.js";
-import { el, setLoading, setError, sendOutcome, parseEur } from "../utils.js";
+import { el, setLoading, setError, sendOutcome, parseEur, sendModeNote, setSendMode } from "../utils.js";
 import { avatar, icon, langBadge, langName, toast } from "../components/kit.js";
 import { thermo, hasThermo } from "../components/thermo.js";
 import { dealOf } from "../components/thread-row.js";
@@ -23,12 +23,14 @@ const PENDING = new Set(["pending", "new", "edited", "approved"]);
 async function loadQueue() {
   try {
     const r = await api("/api/ma/triage");
+    setSendMode(r?.send_mode);
     // без готового черновика карточку не показываем (лишний запрос и тут же пропуск)
     if (Array.isArray(r?.items)) return r.items.filter(t => t.draft && t.draft.msg_id != null && t.draft.has_text !== false);
   } catch (e) {
     if (e.status !== 404 && e.status !== 405) throw e;
   }
   const p = await api("/api/ma/pipeline");
+  setSendMode(p.summary?.send_mode);
   const items = [...(p.pinned ?? []), ...(p.red ?? [])]
     .filter(t => t.last_event_kind === "in" && t.pending_drafts_count > 0 && !t.is_autopilot);
   const score = t => (t.is_hot ? 4 : 0) + (t.is_pinned ? 2 : 0);
@@ -199,6 +201,8 @@ export async function render(mount) {
         </div>
       </div>`);
     box.querySelector(".f-text").textContent = text;
+    const modeNote = sendModeNote();
+    if (modeNote) { modeNote.addEventListener("click", () => closeSheet()); box.prepend(modeNote); }
     const badge = box.querySelector(".f-badge"), status = box.querySelector(".f-status");
     const sendBtn = box.querySelector(".send-btn");
     box.querySelector(".cancel-btn").addEventListener("click", () => { closeSheet(); card.classList.remove("drag"); });
@@ -219,7 +223,9 @@ export async function render(mount) {
     try {
       const lc = await api(`/api/ma/messages/${t.msg_id}/lang-check`, { method: "POST", body: {text}, timeoutMs: LLM_TIMEOUT_MS });
       if (!lc?.match) {
-        blockToThread(`ИИ определил язык: ${langName(lc.detected_lang)}, а клиент пишет: ${langName(lang)}. Откройте переписку.`);
+        blockToThread(lc?.detected_lang
+          ? `ИИ определил язык: ${langName(lc.detected_lang)}, а клиент пишет: ${langName(lang)}. Откройте переписку.`
+          : `Не удалось проверить язык текста. Откройте переписку.`);
         return;
       }
       badge.replaceChildren(langBadge(lang.toUpperCase(), true));

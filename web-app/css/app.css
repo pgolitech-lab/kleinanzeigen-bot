@@ -649,12 +649,40 @@ pre.payload {
 .heat-tile.zero { color: var(--hint); background: var(--card); border-style: dashed; cursor: default; }
 .heat-tile.sel { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
 .heat-tile:disabled { opacity: .7; }
-.heat-tile .ab { font-weight: 800; font-size: .7rem; }
+.heat-tile .ab { font-weight: 700; font-size: .62rem; letter-spacing: -.01em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
 .heat-tile .n { font-size: .8rem; font-family: var(--mono); }
 .corrbar { display: flex; flex-wrap: wrap; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+/* ---------- Сегменты разделов «Сделки» и «Склад» ---------- */
+.hub { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.hub-body { min-width: 0; }
+.segbar {
+  display: flex; container-type: inline-size;
+  border-bottom: 1px solid var(--line); margin: -4px 0 0;
+}
+/* ширина по длине слова («Найденные» длиннее «Клиенты»), шрифт — от ширины полосы:
+   на обложке Flip и в левой колонке Fold подписи не обрезаются */
+.seg {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 5px;
+  flex: 1 1 auto; min-height: 44px; min-width: 0; padding: 0 4px;
+  font-weight: 700; font-size: .92rem; font-size: clamp(.7rem, 4.3cqi, .92rem);
+  color: var(--sub); text-decoration: none; white-space: nowrap;
+}
+.seg .seg-l { overflow: hidden; text-overflow: ellipsis; }
+.seg.active { color: var(--link); }
+.seg.active::after {
+  content: ""; position: absolute; left: 12%; right: 12%; bottom: -1px; height: 3px;
+  border-radius: 3px 3px 0 0; background: var(--link);
+}
+.seg .seg-n[hidden] { display: none; }
+.seg .seg-n {
+  flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  font-size: .72rem; line-height: 18px; text-align: center;
+  background: var(--accent); color: #fff;
 }
 
 /* ---------- «Ещё» ---------- */
@@ -726,26 +754,6 @@ pre.payload {
 .pill-ap { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .pill-draft .ic, .pill-ap .ic { width: 15px; height: 15px; stroke-width: 2.2; }
 .dot-unread { width: 10px; height: 10px; border-radius: 50%; background: var(--link); flex: none; box-shadow: 0 0 10px var(--link); }
-
-/* полоса-итог над Входящими (бывший «Обзор») */
-.sumstrip { display: flex; gap: 8px; margin-bottom: 10px; }
-.sumstrip .sc {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
-  padding: 9px 12px; border-radius: var(--r); border: 1px solid var(--line); background: var(--card);
-  color: var(--text); cursor: pointer; text-align: left;
-}
-.sumstrip .sc b { font-size: 1.15rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.sumstrip .sc small { font-size: .7rem; color: var(--hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.sumstrip .sc.hot b { color: var(--danger); }
-.sumstrip .sc.good b { color: var(--good); }
-.banner-detected {
-  display: flex; align-items: center; gap: 10px; min-height: 48px; margin-bottom: 10px;
-  padding: 10px 14px; border-radius: var(--r); text-decoration: none; color: var(--text);
-  background: color-mix(in srgb, var(--good) 12%, var(--card));
-  border: 1px solid color-mix(in srgb, var(--good) 35%, var(--line));
-}
-.banner-detected .bd-t { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.banner-detected .bd-go { color: var(--good); font-weight: 700; white-space: nowrap; }
 
 /* ряд фильтров */
 .tbar { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -899,16 +907,12 @@ em.good { color: var(--good); }
 .sold-title { color: var(--sub); font-size: .86rem; margin-bottom: 10px; }
 
 @media (max-width: 340px) {
-  .banner-detected .bd-go b { display: none; }
   .row { gap: 10px; padding: 10px 10px; }
   .row::after { left: 62px; }
   .av { --s: 40px; }
   .r4 .scale { display: none; }
-  .sumstrip .sc { padding: 7px 8px; }
-  .sumstrip .sc b { font-size: 1rem; }
   .tlist { margin: 0 -8px; }
 }
-.pane-list .banner-detected .bd-go b { display: none; }
 
 /* ============================================================
    Тред v3
@@ -1397,7 +1401,8 @@ body.kb .btn-send small { display: none; }
 .q-acts .btn { min-height: 48px; }
 .month { display: flex; flex-direction: column; gap: 10px; }
 .m-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.m-nav b { text-transform: capitalize; }
+.m-nav b { display: inline-block; }
+.m-nav b::first-letter { text-transform: uppercase; }  /* «Декабрь 2026 г.», а не «Г.» */
 @media (max-width: 340px) {
   .st-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .q-pair { grid-template-columns: 1fr; }
@@ -1518,7 +1523,6 @@ body.kb .btn-send small { display: none; }
 .nextup { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin-bottom: 10px; padding: 10px 14px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 9%, var(--card)); color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .nextup .nu-t { flex: 1; min-width: 0; font-size: .9rem; }
 .nextup .nu-go { flex: none; color: var(--link); font-weight: 700; }
-.sumstrip .sc small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 .fchip { min-height: 44px; }
 .st-first { display: flex; flex-direction: column; gap: 8px; align-items: stretch; text-align: center; padding: 18px 14px; border-radius: var(--r); background: var(--card); border: 1px solid var(--line); }
 .st-first p { margin: 0; }
@@ -1623,3 +1627,38 @@ body.kb .btn-send small { display: none; }
 .ms-alist { display: flex; flex-direction: column; min-width: 0; }
 /* разведка внутри «Рынка»: мелкие кнопки — до пальцевых 44 px */
 .mh-pane .btn-sm { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* Отчёт склада: продажи без товара (в прибыль не вошли) */
+.m-unl { display: block; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; font-size: .88rem;
+  line-height: 1.35; text-decoration: none; color: var(--tg-theme-text-color);
+  background: color-mix(in srgb, #f5a623 16%, transparent); }
+
+/* Входящие: разовая подсказка про жесты */
+.ghint { display: flex; align-items: center; gap: 10px; margin: 6px 12px; padding: 8px 10px 8px 12px;
+  border-radius: 12px; font-size: .82rem; line-height: 1.3; color: var(--tg-theme-hint-color);
+  background: var(--tg-theme-secondary-bg-color); }
+.ghint span { flex: 1; }
+.ghint button { flex: none; border: 0; background: none; padding: 6px 4px; font: inherit; font-weight: 600;
+  color: var(--tg-theme-link-color, var(--tg-theme-button-color)); }
+.det-q-note { display: block; margin-top: 2px; font-style: normal; font-size: .76rem; color: var(--tg-theme-hint-color); }
+
+/* ---------- аудит 2026-12: режим отправки, компактная шапка Входящих, «⋯» на строке ---------- */
+.mode-note { display: block; margin-bottom: 10px; padding: 9px 12px; border-radius: var(--r); font-size: .86rem; line-height: 1.35;
+  border: 1px solid color-mix(in srgb, var(--amb) 55%, var(--line)); background: color-mix(in srgb, var(--amb) 14%, var(--card));
+  color: var(--text); text-decoration: none; }
+.mode-note span { color: var(--link); font-weight: 700; white-space: nowrap; }
+.inb-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.im-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px; border-radius: 999px;
+  background: var(--tonal); color: var(--hint); font-size: .82rem; text-decoration: none; white-space: nowrap; }
+.im-pill b { color: var(--text); font-variant-numeric: tabular-nums; }
+.im-pill.good b { color: var(--good); }
+.im-pill.im-det { background: color-mix(in srgb, var(--good) 14%, var(--card)); color: var(--text); font-weight: 600; }
+.row-more { flex: none; margin: -6px -8px -6px 2px; min-width: 36px; min-height: 36px; border: 0; background: none;
+  color: var(--hint); font-size: 1.2rem; line-height: 1; cursor: pointer; border-radius: 50%; }
+.row-more:active { background: var(--tonal); }
+.empty .btn { margin-top: 10px; }
+
+.err-tech { font-size: .75rem; opacity: .7; margin-top: 4px; word-break: break-word; }
+.kpi-note { font-size: .8rem; color: var(--sub); margin: 6px 2px 0; }
+.crow .cr-3 { display: block; font-size: .8rem; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.final .mode-note, .compose-form .mode-note { margin: 0 0 10px; }

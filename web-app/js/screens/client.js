@@ -1,7 +1,7 @@
 // 👤 Карточка клиента (v3): герой-шапка, плитки, теги и заметка
 // (сохраняются сами — U-12), «возможно тот же покупатель», переписки.
 import { api } from "../api.js";
-import { el, berlinTime, setLoading, setError } from "../utils.js";
+import { el, berlinTime, setLoading, setError, plural } from "../utils.js";
 import { setTitle } from "../components/backbar.js";
 import { avatar, icon, toast } from "../components/kit.js";
 import { shortTime } from "../components/thread-row.js";
@@ -9,7 +9,7 @@ import { shortTime } from "../components/thread-row.js";
 const ALLOWED_TAGS = ["Серьёзный", "Торгуется", "Тянет время", "Мошенник"];
 
 const STATUS_LABELS = {
-  sent: ["", "ждём клиента"],
+  sent: ["", "жду клиента"],
   sent_debug: ["warn", "на тест-адрес"],     // redirect: клиенту не ушло
   sent_external: ["", "из приложения"],      // ответили на сайте/в приложении KZ
   not_sent_disabled: ["bad", "не отправлено"],
@@ -18,14 +18,9 @@ const STATUS_LABELS = {
   edited: ["hot", "ждёт ответа"],
   approved: ["hot", "ждёт ответа"],
   skipped: ["mut", "закрыто"],
-  skipped_sold: ["good", "продано"],
+  skipped_sold: ["mut", "объявление продано"],
   archived: ["mut", "архив"],
 };
-
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
-}
 
 function threadLine(t, maybe = false) {
   const a = el(`

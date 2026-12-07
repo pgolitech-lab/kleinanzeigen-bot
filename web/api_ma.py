@@ -6,8 +6,9 @@ existing scheduler.* helpers — никакой бизнес-логики.
 Все endpoint'ы требуют валидной Telegram initData через verify_init_data_dep.
 """
 from __future__ import annotations
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait as _futures_wait
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from modules import guardrails
 from modules import drafts as drafts_mod
 from modules import claude_scout
 from modules import scout_runner
+from modules import db_sales
 from modules.db_sales import today_berlin
 from modules.tg_init_data import verify_init_data_dep, verify_init_data
 
@@ -267,6 +269,8 @@ def ma_pipeline(request: Request, user: dict = Depends(verify_init_data_dep)) ->
         "sold_today_count": sold["count"],
         "sold_today_eur": sold["total_eur"],
         "detected_pending": len(db.list_pending_detections()),
+        # режим отправки — плашка «письма не уходят покупателям» над Входящими
+        "send_mode": config.send_mode(),
     }
     body = json.dumps({"pinned": pinned, "red": red, "green": green, "accounts": accounts, "summary": summary},
                       ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -449,13 +453,13 @@ def _triage_item(row: Any, now: datetime, ctx: "dict[str, Any] | None" = None) -
 def ma_triage(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
     """«Разбор»: треды, где ход за нами (последним писал покупатель), без активного автопилота —
     по убыванию балла (ожидание, горячесть, цена против объявления/минимума, готовый черновик)."""
-    now = datetime.utcnow()
+    now = utcnow()
     rows = _pipeline_rows()
     ctx = _pipeline_context_cached(rows)
     items = [_triage_item(r, now, ctx) for r in rows
              if r["last_event_kind"] == "in" and not r["autopilot_active"]]
     items.sort(key=lambda x: (x["score"], x["last_event_at"] or ""), reverse=True)
-    return {"items": items, "count": len(items)}
+    return {"items": items, "count": len(items), "send_mode": config.send_mode()}
 
 
 class BulkActionBody(BaseModel):
@@ -555,6 +559,7 @@ def ma_thread_open(thread_id: str, body: "ThreadOpenBody | None" = None,
     b = body or ThreadOpenBody()
     data = _thread_dict(thread_id)
     data["review"], data["lock"] = None, None
+    data["send_mode"] = config.send_mode()   # плашка в финальном листе: уйдёт ли письмо покупателю
     _enrich_header(thread_id, data["header"])
     msg_id = b.focus
     if msg_id is None:
@@ -1350,7 +1355,7 @@ def ma_thread_sold(thread_id: str, body: ThreadSoldBody,
             sale = db.add_manual_sale(
                 account_id=latest_in["account_id"], ad_title=latest_in["ad_title"] or "(без названия)",
                 ad_price=latest_in["ad_price"], sold_price_eur=float(price),
-                sold_at=datetime.utcnow().isoformat(),
+                sold_at=utcnow().isoformat(),
                 buyer_name=latest_in["buyer_display_name"] or latest_in["buyer_name"],
                 notes=(f"тред {thread_id}" + (f"; {b.note.strip()}" if b.note.strip() else "")))
             db.close_thread(thread_id, closed_by=actor)
@@ -1783,7 +1788,7 @@ def ma_compose(thread_id: str, body: ComposeSendBody,
         dup = conn.execute(
             "SELECT id FROM messages WHERE gmail_thread_id=? AND direction='out' AND de_answer=? "
             "AND status IN ('sent','sent_debug') AND sent_at >= ? LIMIT 1",
-            (thread_id, body.final_text, (datetime.utcnow() - timedelta(seconds=60)).isoformat()),
+            (thread_id, body.final_text, (utcnow() - timedelta(seconds=60)).isoformat()),
         ).fetchone()
     if dup:
         raise HTTPException(409, "Это же сообщение только что отправлено — повторно не шлю.")
@@ -1966,7 +1971,7 @@ def ma_thread_wait(thread_id: str, body: "WaitBody | None" = None,
     b = body or WaitBody()
     until = None
     if b.days:
-        until = (datetime.utcnow() + timedelta(days=b.days)).isoformat(timespec="seconds")
+        until = (utcnow() + timedelta(days=b.days)).isoformat(timespec="seconds")
     elif b.until:
         try:
             until = datetime.fromisoformat(b.until.replace("Z", "")).isoformat(timespec="seconds")
@@ -2152,19 +2157,24 @@ def _period_window(period: str, *, custom_from: "str | None", custom_to: "str | 
         return (custom_from, custom_to)
     if period == "today":
         return berlin_day_bounds()  # те же границы, что «продано сегодня» в Обзоре
-    now = _dt.utcnow()
+    # Неделя/месяц/год — календарные по Берлину (как «сегодня» и Обзор), а не по UTC:
+    # иначе продажа в первые 1–2 часа 1-го числа попадала в прошлый месяц.
+    today = _dt.now(db_sales.BERLIN).date()
     if period == "week":
-        start = now - _td(days=now.weekday(), hours=now.hour, minutes=now.minute,
-                          seconds=now.second, microseconds=now.microsecond)
+        first = today - _td(days=today.weekday())
+    elif period == "7d":
+        first = today - _td(days=6)   # скользящие 7 дней, включая сегодня — как плитка Обзора
+    elif period == "30d":
+        first = today - _td(days=29)
     elif period == "month":
-        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        first = today.replace(day=1)
     elif period == "year":
-        start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        first = today.replace(month=1, day=1)
     elif period == "custom":
         return (custom_from, custom_to)
     else:
         return (None, None)
-    return (start.isoformat(), None)
+    return (db_sales.berlin_day_bounds_utc(first)[0], None)
 
 
 def _bucket_label(iso_ts: str, granularity: str) -> str:
@@ -2196,7 +2206,7 @@ def ma_sales(
     user: dict = Depends(verify_init_data_dep),
 ) -> dict[str, Any]:
     """Все продажи (in-one-pot из всех аккаунтов) + сводка + breakdown по периоду."""
-    period = period if period in {"all", "today", "week", "month", "year", "custom"} else "all"
+    period = period if period in {"all", "today", "week", "7d", "30d", "month", "year", "custom"} else "all"
     group_by = group_by if group_by in {"day", "week", "month", "year"} else "month"
     period_from, period_to = _period_window(period, custom_from=from_, custom_to=to_)
 
@@ -2281,6 +2291,8 @@ def ma_sales(
 
 _EVIDENCE_RU: dict[int, str] = {}  # перевод цитаты не меняется — кэш на процесс
 _EVIDENCE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="evidence-ru")
+_EVIDENCE_INFLIGHT: dict[int, Any] = {}  # цитаты, перевод которых уже идёт
+EVIDENCE_WAIT_SEC = 20  # сколько один запрос ждёт переводы; остальное доедет в кэш фоном
 
 
 def _evidence_ru(evidence: "dict[int, str | None]") -> "dict[int, str | None]":
@@ -2303,13 +2315,29 @@ def _evidence_ru(evidence: "dict[int, str | None]") -> "dict[int, str | None]":
             raise RuntimeError("пустой перевод")  # не кэшируем пустое — повторим в следующий раз
         return out_text
 
-    futures = {det_id: _EVIDENCE_POOL.submit(_tr, text) for det_id, text in todo.items()}
-    for det_id, fut in futures.items():
+    # Общий срок на весь список, а не 60 с на каждую цитату: после рестарта кэш пуст, и экран
+    # «Найденные» ждал перевод всех цитат подряд. Не успевшие переводятся дальше в фоне и
+    # попадают в кэш (следующее открытие — уже по-русски); сейчас для них отдаём оригинал.
+    def _cache(det_id: int, fut: "Any") -> None:
+        # сначала кэш, потом снимаем «в работе» — иначе запрос между этими шагами запустит второй перевод
         try:
-            out[det_id] = _EVIDENCE_RU[det_id] = fut.result(timeout=60)
+            _EVIDENCE_RU[det_id] = fut.result()
         except Exception:
             logger.exception("перевод цитаты найденной продажи #%s не удался", det_id)
-            out[det_id] = None
+        finally:
+            _EVIDENCE_INFLIGHT.pop(det_id, None)
+
+    futures: dict[int, Any] = {}
+    for det_id, text in todo.items():
+        fut = _EVIDENCE_INFLIGHT.get(det_id)
+        if fut is None:  # повторный запрос не запускает второй перевод той же цитаты
+            fut = _EVIDENCE_INFLIGHT[det_id] = _EVIDENCE_POOL.submit(_tr, text)
+            fut.add_done_callback(lambda f, d=det_id: _cache(d, f))
+        futures[det_id] = fut
+    if futures:
+        _futures_wait(list(futures.values()), timeout=EVIDENCE_WAIT_SEC)
+    for det_id, fut in futures.items():
+        out[det_id] = fut.result() if fut.done() and not fut.exception() else None
     return out
 
 
@@ -2433,9 +2461,6 @@ ALLOWED_SETTING_KEYS = {
     "tg_quiet_from", "tg_quiet_to",
     "max_discount_percent",
     "claude_model", "system_prompt",
-    "chat_font_em", "chat_padding_v_rem", "chat_padding_h_rem",
-    "chat_max_width_pct", "chat_radius_rem", "chat_row_gap_rem",
-    "chat_meta_font_em", "chat_secondary_font_em",
     "api_balance_snapshot_usd", "api_balance_snapshot_at",
     "anthropic_api_key", "telegram_bot_token",
     "web_port", "web_host",
@@ -2534,7 +2559,10 @@ def ma_dashboard(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
             green += 1
         else:
             red += 1
-        if "has_pending_draft" in keys and r["has_pending_draft"]:
+        # «готовых черновиков» — то же число, что в «Разборе» и на Входящих:
+        # ход за нами, автопилот не ведёт, черновик есть
+        if (kind != "out" and "has_pending_draft" in keys and r["has_pending_draft"]
+                and not ("autopilot_active" in keys and r["autopilot_active"])):
             drafts += 1
 
     with db.get_conn() as conn:
@@ -2547,9 +2575,20 @@ def ma_dashboard(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
             "SELECT COUNT(*) AS c FROM messages WHERE direction='in' "
             "AND created_at >= ? AND created_at < ?", (t0, t1)
         ).fetchone()["c"]
+        # «отправлено» = реальные ответы покупателям; авто-приветствия и письма
+        # на тестовый адрес (sent_debug) считаем отдельно — иначе число обманывает
+        _sent_where = ("AND COALESCE(sent_at, created_at) >= ? "
+                       "AND COALESCE(sent_at, created_at) < ?")
         sent_today = conn.execute(
-            "SELECT COUNT(*) AS c FROM messages WHERE status IN ('sent','sent_debug') "
-            "AND COALESCE(sent_at, created_at) >= ? AND COALESCE(sent_at, created_at) < ?", (t0, t1)
+            "SELECT COUNT(*) AS c FROM messages WHERE status='sent' "
+            "AND COALESCE(is_auto_ack, 0) = 0 " + _sent_where, (t0, t1)
+        ).fetchone()["c"]
+        sent_auto_ack_today = conn.execute(
+            "SELECT COUNT(*) AS c FROM messages WHERE status='sent' "
+            "AND COALESCE(is_auto_ack, 0) = 1 " + _sent_where, (t0, t1)
+        ).fetchone()["c"]
+        sent_test_today = conn.execute(
+            "SELECT COUNT(*) AS c FROM messages WHERE status='sent_debug' " + _sent_where, (t0, t1)
         ).fetchone()["c"]
         # Реплики продавца, написанные на сайте Kleinanzeigen (импорт) — не «отправил бот»
         sent_external_today = conn.execute(
@@ -2591,7 +2630,8 @@ def ma_dashboard(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
     return {
         "pipeline": {"red": red, "green": green, "drafts": drafts,
                      "autopilot_active": ap_active},
-        "today": {"new": new_today, "sent": sent_today, "sent_external": sent_external_today,
+        "today": {"new": new_today, "sent": sent_today, "sent_auto_ack": sent_auto_ack_today,
+                  "sent_test": sent_test_today, "sent_external": sent_external_today,
                   "sold": db.sales_summary(today, today)["count"]},
         "api_balance": {"snapshot_usd": snapshot_usd, "remaining_usd": remaining,
                         "burn_per_day_usd": burn_per_day, "days_remaining": days_remaining},
@@ -2718,7 +2758,7 @@ def _run_backup() -> None:
     if code != 0:
         logger.error("ручной бэкап из MA: код %s: %s", code, out[-500:])
     with _backup_lock:
-        _backup_state.update(running=False, finished_at=datetime.utcnow().isoformat(timespec="seconds"),
+        _backup_state.update(running=False, finished_at=utcnow().isoformat(timespec="seconds"),
                              exit_code=code, output_tail=out[-2000:])
 
 
@@ -2737,7 +2777,7 @@ def ma_backup_run(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
         if _backup_state["running"]:
             started = False
         else:
-            _backup_state.update(running=True, started_at=datetime.utcnow().isoformat(timespec="seconds"),
+            _backup_state.update(running=True, started_at=utcnow().isoformat(timespec="seconds"),
                                  finished_at=None, exit_code=None, output_tail=None)
             started = True
     if started:
@@ -2763,6 +2803,9 @@ def ma_clients(user: dict = Depends(verify_init_data_dep)) -> dict[str, Any]:
             "msg_count": r["msg_count"],
             "last_at": r["last_at"],
             "last_status": r["last_status"],
+            # последний товар и все названия (для поиска по товару на экране «Клиенты»)
+            "last_ad_title": r["last_ad_title"],
+            "ad_titles": r["ad_titles"],
         }
         for r in db.list_clients()
     ]}
@@ -2847,7 +2890,7 @@ def _scout_query_dict(q: Any) -> dict[str, Any]:
 def _scout_unseen_cutoff() -> str:
     """ISO-порог «объявление считается снятым»: now - scout_stale_days."""
     from datetime import datetime as _d, timedelta as _t
-    return (_d.utcnow() - _t(days=config.scout_stale_days())).isoformat()
+    return (utcnow() - _t(days=config.scout_stale_days())).isoformat()
 
 
 def _days_unseen(last_seen: "str | None") -> "int | None":
@@ -2858,7 +2901,7 @@ def _days_unseen(last_seen: "str | None") -> "int | None":
         seen = _d.fromisoformat(str(last_seen).replace("Z", "").split("+")[0])
     except ValueError:
         return None
-    return max(0, (_d.utcnow() - seen).days)
+    return max(0, (utcnow() - seen).days)
 
 
 def _scout_listing_dict(r: Any, cutoff: "str | None" = None) -> dict[str, Any]:

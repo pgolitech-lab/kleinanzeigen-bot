@@ -36,7 +36,7 @@ export function confirm(message) {
 // даёт дублирующий click, а каждый вызов запускает внешний intent, и приложение
 // Kleinanzeigen открывалось дважды. Окно 2 с > времени холодного старта приложения.
 let _lastLinkAt = -Infinity;
-export const LINK_DEBOUNCE_MS = 2000;
+const LINK_DEBOUNCE_MS = 2000;
 
 export function openLink(url, now = (typeof performance !== "undefined" ? performance.now() : Date.now())) {
   if (now - _lastLinkAt < LINK_DEBOUNCE_MS) return false;

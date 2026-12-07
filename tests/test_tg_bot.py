@@ -354,3 +354,28 @@ def test_summaries_label_period_and_stock_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(inventory, "summary_text", lambda: (_ for _ in ()).throw(RuntimeError("x")))
     text = tb.evening_summary_text()
     assert "Продано сегодня" in text and "склад: нет данных" in text
+
+
+def test_startup_setup_retries_until_network_ready(cfg, monkeypatch):
+    """После ребута DNS не готов: первая попытка падает, вторая проходит — без рестарта."""
+    calls = {"n": 0}
+
+    def flaky(method, payload):
+        calls["n"] += 1
+        if calls["n"] <= 3:  # первая попытка: кнопка в двух чатах и команды падают
+            raise OSError("[Errno -3] Temporary failure in name resolution")
+        return {}
+    monkeypatch.setattr(tb, "_http_post_single", flaky)
+    monkeypatch.setattr(tb.time, "sleep", lambda s: None)
+    assert tb.startup_setup(attempts=3, delay_sec=0, background=False) is None
+    assert calls["n"] == 6  # 3 упавших + 3 успешных (2 × setChatMenuButton + setMyCommands)
+
+
+def test_startup_setup_gives_up_and_logs(cfg, monkeypatch, caplog):
+    def down(method, payload):
+        raise OSError("нет сети")
+    monkeypatch.setattr(tb, "_http_post_single", down)
+    monkeypatch.setattr(tb.time, "sleep", lambda s: None)
+    with caplog.at_level("ERROR"):
+        tb.startup_setup(attempts=2, delay_sec=0, background=False)
+    assert any("не удалась за 2 попыток" in r.getMessage() for r in caplog.records)

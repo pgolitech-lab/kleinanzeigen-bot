@@ -1,12 +1,20 @@
 // Нижний таб-бар: SVG-иконка + подпись, активная вкладка подсвечена.
-// Вкладки: Входящие · Клиенты · Продажи · Склад · Ещё. Склад — товары с их
-// объявлениями (закрывает и «Мои объявления»). Обзор влит во Входящие
-// (полоса-итог), Рынок/Настройки/Аккаунты — в «Ещё».
+// Вкладки: Входящие · Сделки · Склад · Ещё. Сделки — клиенты, продажи и
+// найденные продажи; Склад — товары, рынок и отчёт за месяц (сегменты —
+// screens/hubs.js). В «Ещё» — обзор, аккаунты, настройки.
 import { el } from "../utils.js";
+
+// Последний открытый сегмент раздела (его пишет screens/hubs.js в sessionStorage).
+// Принимаем только адрес этой же вкладки — чужая строка в хранилище никуда не уведёт.
+function lastSegmentHash(t) {
+  try {
+    const h = sessionStorage.getItem(`ma.hub.${t.hub}`);
+    return h && t.match.test(h) ? h : null;
+  } catch (e) { return null; }
+}
 
 const ICONS = {
   inbox: '<path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 5h13l2.5 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/>',
-  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6.5 6.5 0 0 1 3.5 6"/>',
   sales: '<path d="M4 19V10"/><path d="M10 19V5"/><path d="M16 19v-6"/><path d="M21 19H3"/>',
   listings: '<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
@@ -14,10 +22,9 @@ const ICONS = {
 
 const TABS = [
   { icon: "inbox",    label: "Входящие",   hash: "#/pipeline", match: /^#\/(pipeline|thread|review|triage)/ },
-  { icon: "users",    label: "Клиенты",    hash: "#/clients",  match: /^#\/(clients|client)/ },
-  { icon: "sales",    label: "Продажи",    hash: "#/sales",    match: /^#\/(sales|detected)/ },
-  { icon: "listings", label: "Склад",      hash: "#/stock",    match: /^#\/(stock|listings)/ },
-  { icon: "more",     label: "Ещё",        hash: "#/more",     match: /^#\/(more|settings|accounts|dashboard|scout)/ },
+  { icon: "sales",    label: "Сделки",     hash: "#/deals",    hub: "deals", match: /^#\/(deals|clients|client|sales|detected)/ },
+  { icon: "listings", label: "Склад",      hash: "#/stock",    hub: "stock", match: /^#\/(stock|listings|scout|market)/ },
+  { icon: "more",     label: "Ещё",        hash: "#/more",     match: /^#\/(more|settings|accounts|dashboard)/ },
 ];
 
 export function mountTabbar() {
@@ -30,6 +37,17 @@ export function mountTabbar() {
     a.querySelector(".tl").textContent = t.label;
     a.dataset.tab = t.icon;
     a.setAttribute("aria-label", t.label);  // подпись на узких экранах скрыта
+    if (t.hub) {
+      // Вход в раздел из другой вкладки — на последний открытый сегмент; повторный тап
+      // по активной вкладке — в начало раздела (первый сегмент), как обычно.
+      a.addEventListener("click", ev => {
+        if (t.match.test(location.hash)) return;
+        const last = lastSegmentHash(t);
+        if (!last || last === t.hash) return;
+        ev.preventDefault();
+        location.hash = last;
+      });
+    }
     nav.appendChild(a);
   });
   (document.getElementById("shell") ?? document.body).appendChild(nav);
@@ -43,6 +61,7 @@ export function mountTabbar() {
     });
   }
   window.addEventListener("hashchange", paint);
+  window.addEventListener("ma:hash-reverted", paint);   // роутер отменил переход (несохранённый ввод)
   paint();
 }
 

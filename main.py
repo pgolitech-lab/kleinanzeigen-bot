@@ -60,24 +60,18 @@ def main() -> None:
 
     # 2b. Бот теперь чисто исходящий (без polling). Ставим нативную
     #     Telegram Menu Button у поля ввода → открывает Mini App.
-    log.info("Установка Telegram Menu Button...")
+    #     Команды бота — там же. В фоне и с повторами: после ребута DNS бывает не готов.
+    log.info("Установка Telegram Menu Button и команд (в фоне, с повторами)...")
     try:
-        telegram_bot.set_menu_button()
+        telegram_bot.startup_setup()
     except Exception:
-        log.exception("set_menu_button failed")
+        log.exception("startup_setup failed")
 
     log.info("Очистка legacy reply-keyboard...")
     try:
         telegram_bot.clear_reply_keyboards()
     except Exception:
         log.exception("clear_reply_keyboards failed")
-
-    # 2c. Регистрация команд бота + callback-поллер (команды + legacy-кнопки)
-    log.info("Регистрация команд бота...")
-    try:
-        telegram_bot.set_bot_commands()
-    except Exception:
-        log.exception("set_bot_commands failed")
 
     # Callback/message поллер: /tasks, close_THREAD, legacy-кнопки
     log.info("Запуск callback-query poller...")

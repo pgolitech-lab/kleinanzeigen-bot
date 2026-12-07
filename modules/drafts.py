@@ -4,6 +4,7 @@
 #   regenerate_draft, regenerate_draft_with_price, regenerate_draft_with_instruction
 #   _regen_context, _save_regen_result
 
+from modules.clock import utcnow
 import json
 import logging
 from typing import Any
@@ -214,7 +215,7 @@ def followup_ping(thread_id: str) -> dict[str, Any]:
         raise claude.SuggestError("последним писал клиент — нужен ответ, а не напоминание")
     try:
         last = datetime.fromisoformat(events[-1][0][:19])
-        days = max(0.0, (datetime.utcnow() - last).total_seconds() / 86400)
+        days = max(0.0, (utcnow() - last).total_seconds() / 86400)
     except ValueError:
         logger.warning("followup_ping %s: не разобрал дату %r — считаю 1 день", thread_id, events[-1][0])
         days = 1.0

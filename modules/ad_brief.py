@@ -194,29 +194,6 @@ def brief_text_for(ad_id: Optional[str]) -> str:
     return format_brief_for_claude(cached["brief_md"], key_facts)
 
 
-def format_brief_for_telegram(brief_md: str, key_facts: dict[str, Any]) -> str:
-    """Компактный бриф для Telegram: только что продаём + состояние + минимум.
-
-    Полные данные (selling_points, weak_points) хранятся в БД и используются
-    Claude при генерации ответов, но оператору в карточку их не суём.
-    """
-    lines: list[str] = []
-    title = (key_facts.get("title_short") or "").strip()
-    cond = (key_facts.get("condition") or "").strip()
-    if title and cond:
-        lines.append(f"{title} — {cond}")
-    elif title:
-        lines.append(title)
-    elif cond:
-        lines.append(cond)
-
-    min_p = key_facts.get("min_acceptable_eur")
-    if isinstance(min_p, (int, float)) and min_p > 0:
-        lines.append(f"💶 Мин. {int(min_p)} €")
-
-    return "\n".join(lines)
-
-
 def format_brief_for_claude(brief_md: str, key_facts: dict[str, Any]) -> str:
     """Развёрнутый текст брифа для подачи Claude в составе user-сообщения."""
     lines: list[str] = ["=== БРИФ ОБЪЯВЛЕНИЯ ==="]

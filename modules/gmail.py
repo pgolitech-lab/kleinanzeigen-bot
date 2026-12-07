@@ -1,6 +1,7 @@
 # Gmail IMAP / SMTP. Авторизация через App Password.
 # Используется stdlib imaplib + smtplib — никаких внешних зависимостей.
 
+from modules.clock import utcnow
 import email
 import imaplib
 import logging as _log
@@ -154,12 +155,6 @@ def _extract_parts(msg: email.message.Message) -> tuple[str, str]:
         # Если text/plain нет — рендерим из HTML
         text_combined = _strip_html(html_combined)
     return text_combined, html_combined
-
-
-def _extract_text(msg: email.message.Message) -> str:
-    """Совместимость со старым кодом: только text-часть."""
-    text, _ = _extract_parts(msg)
-    return text
 
 
 # --- IMAP: получение писем ---
@@ -384,7 +379,7 @@ def find_orphan_seen_uids(
     с очередью, которая успела обработать и пометить письмо за время поиска).
     """
     from datetime import datetime, timedelta
-    since = (datetime.utcnow() - timedelta(days=since_days)).strftime("%d-%b-%Y")
+    since = (utcnow() - timedelta(days=since_days)).strftime("%d-%b-%Y")
     with imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=IMAP_TIMEOUT) as imap:
         imap.login(gmail_email, gmail_password)
         imap.select(mailbox, readonly=True)

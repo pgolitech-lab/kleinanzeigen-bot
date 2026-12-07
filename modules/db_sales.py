@@ -4,6 +4,7 @@
 import logging
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from modules.clock import utcnow
 from zoneinfo import ZoneInfo
 from typing import Any, Optional
 
@@ -21,8 +22,8 @@ def mark_ad_sold(ad_id: str, sold: bool = True) -> None:
     """
     if not ad_id:
         return
-    now = datetime.utcnow().isoformat() if sold else None
-    ts = datetime.utcnow().isoformat()
+    now = utcnow().isoformat() if sold else None
+    ts = utcnow().isoformat()
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO ad_briefs (ad_id, brief_md, sold_at, created_at, updated_at) "
@@ -51,7 +52,7 @@ def set_ad_min_price(ad_id: str, min_price_eur: Optional[float]) -> None:
     val = float(min_price_eur) if min_price_eur is not None else None
     if val is not None and val < 0:
         raise ValueError("min_price_eur < 0")
-    ts = datetime.utcnow().isoformat()
+    ts = utcnow().isoformat()
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO ad_briefs (ad_id, brief_md, min_price_eur, created_at, updated_at) "
@@ -75,7 +76,7 @@ BERLIN = ZoneInfo("Europe/Berlin")
 
 def berlin_day_bounds_utc(day: "date | str") -> tuple[str, str]:
     """Границы календарного дня по Берлину как naive-UTC ISO [from, to) — в том
-    формате, в каком в БД лежат sold_at/created_at (datetime.utcnow().isoformat())."""
+    формате, в каком в БД лежат sold_at/created_at (utcnow().isoformat())."""
     if isinstance(day, str):
         day = date.fromisoformat(day[:10])
     lo = datetime(day.year, day.month, day.day, tzinfo=BERLIN)
@@ -195,7 +196,7 @@ def record_detection(
     cost_usd: float = 0.0,
 ) -> int:
     """UPSERT detection-результат. Возвращает row id."""
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO detected_sales (gmail_thread_id, is_sale, confidence, "
@@ -287,7 +288,7 @@ def apply_detection_to_messages(
         if det["detected_sold_at"]:
             sold_at = f"{det['detected_sold_at']}T12:00:00"
         else:
-            sold_at = datetime.utcnow().isoformat()
+            sold_at = utcnow().isoformat()
 
         conn.execute(
             "UPDATE messages SET status='skipped_sold', sold_price_eur=?, sold_at=? WHERE id=?",
@@ -302,7 +303,7 @@ def apply_detection_to_messages(
         )
         conn.execute(
             "UPDATE detected_sales SET applied_at=? WHERE id=?",
-            (datetime.utcnow().isoformat(), detection_id),
+            (utcnow().isoformat(), detection_id),
         )
         # close_thread присоединяется к этой же транзакции (то же соединение потока).
         close_thread(thread_id, closed_by="detected-sale")
@@ -326,7 +327,7 @@ def add_manual_sale(
     не попала в pipeline.
     """
     import uuid
-    now_iso = datetime.utcnow().isoformat()
+    now_iso = utcnow().isoformat()
     synthetic_thread = f"manual-{uuid.uuid4().hex[:16]}"
     with transaction() as conn:
         cur = conn.execute(
@@ -346,7 +347,7 @@ def reject_detection(detection_id: int) -> None:
     with get_conn() as conn:
         conn.execute(
             "UPDATE detected_sales SET rejected_at=? WHERE id=? AND applied_at IS NULL",
-            (datetime.utcnow().isoformat(), detection_id),
+            (utcnow().isoformat(), detection_id),
         )
 
 
@@ -429,7 +430,7 @@ def mark_thread_sold(
         thread_id = src["gmail_thread_id"] or ""
         ad_id = src["ad_id"] or ""
 
-        now_iso = datetime.utcnow().isoformat()
+        now_iso = utcnow().isoformat()
         sale_id = _put_sale_row(conn, src, float(sold_price_eur), now_iso, note)
         if thread_id:
             conn.execute(
@@ -581,7 +582,7 @@ def add_lesson(**fields: Any) -> int:
     источником обновляет существующий урок (created_at сохраняется) и возвращает
     его id, а не плодит дубль. Без источника — обычная вставка, как раньше.
     """
-    fields = {**fields, "created_at": datetime.utcnow().isoformat()}
+    fields = {**fields, "created_at": utcnow().isoformat()}
     # source ('mined' | 'operator_edit') годится и как тип источника для идемпотентности.
     if fields.get("source") and not fields.get("source_type"):
         fields["source_type"] = fields["source"]

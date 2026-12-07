@@ -21,6 +21,7 @@ import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Callable, Iterable, Optional
 
 from database import get_conn, transaction
@@ -1197,7 +1198,7 @@ def ad_context(ad_id: Optional[str], *, now: Optional[datetime] = None) -> dict[
     p = inv.get_product(pid)
     if p is None:
         return out
-    cutoff = ((now or datetime.utcnow()) - timedelta(days=ACTIVE_LISTING_DAYS)).isoformat()
+    cutoff = ((now or utcnow()) - timedelta(days=ACTIVE_LISTING_DAYS)).isoformat()
     other = inv.iter_rows("SELECT 1 FROM inv_listings WHERE product_id = ? AND ad_id != ? AND state = 'active' "
                           "AND last_seen_at >= ? LIMIT 1", (pid, str(ad_id), cutoff))
     if p["non_stock"]:
@@ -1413,7 +1414,7 @@ def report(period_from: Optional[str] = None, period_to: Optional[str] = None, *
     с подсчётом «без себестоимости / без цены», чтобы не рисовать ложную прибыль.
     """
     inv.ensure_schema()
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     pf, pt = _dt(period_from), _dt(period_to)
     products = inv.list_products(include_archived=True)
     moves = _product_moves()
@@ -1594,9 +1595,12 @@ def monthly_report(year: int, month: int, *, now: Optional[datetime] = None) -> 
     """
     if not (1 <= int(month) <= 12):
         raise ValueError("месяц 1..12")
-    start = datetime(int(year), int(month), 1)
-    end = datetime(int(year) + (month == 12), 1 if month == 12 else int(month) + 1, 1)
-    s_iso, e_iso = start.isoformat(), end.isoformat()
+    # Месяц — календарный по Берлину (как «Продажи» и «сегодня»), в БД время в naive-UTC
+    from datetime import date as _date
+    from modules.db_sales import berlin_day_bounds_utc, list_sales
+    s_iso = berlin_day_bounds_utc(_date(int(year), int(month), 1))[0]
+    e_iso = berlin_day_bounds_utc(_date(int(year) + (month == 12), 1 if month == 12 else int(month) + 1, 1))[0]
+    start, end = datetime.fromisoformat(s_iso), datetime.fromisoformat(e_iso)
     inv.ensure_schema()
     products = {p["id"]: p for p in inv.list_products(include_archived=True)}   # без non_stock
     moves = _product_moves()
@@ -1604,7 +1608,14 @@ def monthly_report(year: int, month: int, *, now: Optional[datetime] = None) -> 
     std_costs = inv.category_costs()
     kit_per = _kit_per()
     all_month_sales: list[dict] = []
+    # Продажи месяца из переписки, не списанные ни с одного товара: в отчёт не входят —
+    # показываем число, чтобы «Продажи» и «Отчёт» не расходились молча
+    have_sale = inv.thread_ids_with_sale()
+    unlinked = [x for x in list_sales(period_from=s_iso, period_to=e_iso)
+                if x["thread_id"] and x["thread_id"] not in have_sale]
     out: dict[str, Any] = {"year": int(year), "month": int(month), "from": s_iso, "to": e_iso,
+                           "unlinked_sales": len(unlinked),
+                           "unlinked_sales_eur": round(sum(float(x.get("sold_price_eur") or 0) for x in unlinked), 2),
                            "invested": 0.0, "invested_unknown_qty": 0, "received_qty": 0,
                            "revenue": 0.0, "cogs": 0.0, "profit": 0.0, "sales": 0, "sold_qty": 0,
                            "sales_without_price": 0, "sales_without_cost": 0, "sales_with_profit": 0,

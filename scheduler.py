@@ -10,6 +10,7 @@ import time
 import zoneinfo
 from collections import deque
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Optional
 
 from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
@@ -133,7 +134,7 @@ def _poll_one_account(acc: Any, from_filter: Any) -> tuple[str, int]:
 def _account_outcome(acc: Any, outcome: str) -> None:
     st = _acc_state(acc["id"])
     if outcome == "ok":
-        st["last_ok_at"] = datetime.utcnow().isoformat()
+        st["last_ok_at"] = utcnow().isoformat()
         st["fails_in_row"] = 0
         return
     if outcome == "busy":
@@ -197,7 +198,7 @@ def poll_all_accounts() -> str:
     POLL_STATE["last_pass_sec"] = round(time.monotonic() - started, 2)
     POLL_STATE["last_errors"] = counts["fail"] + counts["busy"]
     if counts["ok"]:
-        POLL_STATE["last_ok_at"] = datetime.utcnow().isoformat()
+        POLL_STATE["last_ok_at"] = utcnow().isoformat()
         POLL_STATE["last_ok_ts"] = time.time()
     q = mail_queue.status()
     return (
@@ -846,45 +847,6 @@ def daily_summary() -> Optional[str]:
     except Exception as e:
         logger.exception("daily_summary не удалось послать")
         return f"failed: {e}"
-
-
-def test_reprocess_latest(n: int = 1) -> str:
-    """Принудительно переобработать последние N Kleinanzeigen-писем из inbox-а.
-
-    Игнорирует UNSEEN (берёт даже прочитанные), удаляет существующие DB-записи
-    с тем же Message-ID (если есть), не помечает в IMAP `Seen`. Полный pipeline:
-    parse → claude → telegram. Только для отладки в режимах disabled/redirect.
-    """
-    accounts = db.list_accounts(only_active=True)
-    if not accounts:
-        return "Нет активных аккаунтов"
-    from_filter = config.gmail_from_filter() or None
-    processed = 0
-    failed = 0
-    for acc in accounts:
-        try:
-            emails = gmail.fetch_new(
-                acc["gmail_email"], acc["gmail_app_password"],
-                limit=n, from_filter=from_filter, include_seen=True,
-            )
-        except Exception as e:
-            logger.error("test_reprocess: IMAP %s упал: %s", acc["id"], e)
-            failed += 1
-            continue
-        for em in emails:
-            try:
-                ext_id = em.get("gmail_message_id") or ""
-                if ext_id:
-                    existing = db.find_by_gmail_message_id(ext_id)
-                    if existing:
-                        db.delete_message(existing["id"])
-                        logger.info("test_reprocess: удалена старая DB-запись id=%s", existing["id"])
-                _process_incoming(acc, em, force=True)
-                processed += 1
-            except Exception:
-                logger.exception("test_reprocess: ошибка письма")
-                failed += 1
-    return f"Переобработано: {processed}, ошибок: {failed}"
 
 
 def get_jobs_info() -> list[dict[str, Any]]:

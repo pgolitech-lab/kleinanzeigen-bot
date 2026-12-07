@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { el, sendOutcome } from "../utils.js";
 import { toast } from "./kit.js";
 
-export const UNDO_SEC = 5;
+const UNDO_SEC = 5;
 
 export function postSend(msgId, { mode = "as_is", force = false, text = null } = {}) {
   const body = { mode, force, delay_sec: UNDO_SEC };

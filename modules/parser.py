@@ -189,13 +189,6 @@ INQUIRY_SUBJECT_PATTERNS: list[re.Pattern] = [
 ]
 
 
-def is_real_inquiry_subject(subject: str) -> bool:
-    """Whitelist: subject содержит признаки реального buyer-inquiry."""
-    if not subject:
-        return False
-    return any(p.search(subject) for p in INQUIRY_SUBJECT_PATTERNS)
-
-
 # Маркеры автоматических/системных писем Kleinanzeigen в ТЕЛЕ (не в subject).
 # Используются чтобы системка, залетевшая в активный тред, не прошла через
 # classifier-bypass follow-up'ов (Bug 7).

@@ -1,9 +1,20 @@
 // 🔎 Разведка рынка — Mini App экран.
 // Подвкладки: Машины / Запчасти / Запросы. Данные из /api/ma/scout/*.
 import { api, LLM_TIMEOUT_MS } from "../api.js";
-import { el, esc, berlinTime, setLoading, setError, eur } from "../utils.js";
+import { el, esc, berlinTime, setLoading, setError, eur, plural } from "../utils.js";
 import { openLink } from "../tg.js";
-import { heatMap } from "../components/heatmap.js";
+import { heatMap, landRu } from "../components/heatmap.js";
+import { toast } from "../components/kit.js";
+import { confirmSheet } from "../components/sheet.js";
+
+// Ошибка действия — тостом: alert()/confirm() в Telegram WebView на части платформ молча не показываются
+const fail = e => toast(`Ошибка: ${e?.message ?? e}`, { level: "bad", ms: 5000 });
+// Кнопка занята, пока идёт запрос: двойной тап не создаёт второй запрос/не переключает дважды
+async function busy(btn, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { await fn(); } catch (e) { fail(e); } finally { if (btn.isConnected) btn.disabled = false; }
+}
 
 // --- словарики отображения ---
 const FUEL_RU = { electric: "⚡эл", diesel: "дизель", petrol: "бензин", hybrid: "гибрид" };
@@ -48,7 +59,7 @@ function _cardShell(item, kind, rerender, specs) {
   card.querySelector(".price").textContent = eurRound(item.price_eur) + (item.negotiable ? " VB " : " ");
   card.querySelector(".specs").textContent = "· " + specs.join(" · ");
   card.querySelector(".loc").textContent =
-    `📍 ${item.plz || ""} ${item.city || ""}${item.bundesland ? " (" + item.bundesland + ")" : ""}` +
+    `📍 ${item.plz || ""} ${item.city || ""}${item.bundesland ? " (" + landRu(item.bundesland) + ")" : ""}` +
     (item.posted_raw ? ` · ${item.posted_raw}` : "");
   if (item.removed) {
     card.classList.add("removed-item");
@@ -102,7 +113,7 @@ async function correctListing(kind, adId, correctKind, rerender) {
   try {
     await api(`/api/ma/scout/listings/${encodeURIComponent(adId)}/correct`,
               { method: "POST", body: { correct_kind: correctKind } });
-  } catch (e) { alert("Ошибка: " + (e.message || e)); return; }
+  } catch (e) { fail(e); return; }
   const arr = kind === "car" ? S.cars : S.parts;
   const idx = arr.findIndex(r => r.ad_id === adId);
   if (idx >= 0) arr.splice(idx, 1);
@@ -267,8 +278,8 @@ function renderLandsView(container, kind) {
           </div>
         </div>
       </a>`);
-    row.querySelector(".land").textContent = `🗺 ${g.land}`;
-    row.querySelector(".sub").textContent = `${g.cities} городов`;
+    row.querySelector(".land").textContent = `🗺 ${landRu(g.land)}`;
+    row.querySelector(".sub").textContent = `${g.cities} ${plural(g.cities, "город", "города", "городов")}`;
     row.querySelector(".cnt").textContent = g.count;
     row.querySelector(".price").textContent = g.min != null ? `${eurRound(g.min)}–${eurRound(g.max)}` : "";
     if (g.land !== "— неизвестно —") row.addEventListener("click", () => open(g.land));
@@ -289,7 +300,7 @@ function renderCitiesView(container, kind) {
   root.appendChild(back);
 
   const title = el(`<h6 class="mb-2 t"></h6>`);
-  title.textContent = `🗺 ${S.land[kind]}`;
+  title.textContent = `🗺 ${landRu(S.land[kind])}`;
   root.appendChild(title);
 
   // строка управления: поиск города + сортировка
@@ -417,9 +428,9 @@ async function renderQueriesTab(container) {
   // генерация + запуск
   const actions = el(`
     <div class="d-grid gap-2 mb-3">
-      <button class="btn btn-outline-info btn-sm gen">🤖 Сгенерировать запросы (LLM)</button>
+      <button class="btn btn-outline-info btn-sm gen">🤖 Подобрать запросы (ИИ)</button>
       <button class="btn btn-primary btn-sm runall">▶ Запустить разведку (все)</button>
-      <button class="btn btn-outline-secondary btn-sm verify">🔍 Проверить тип (Haiku)</button>
+      <button class="btn btn-outline-secondary btn-sm verify">🔍 Проверить тип объявлений (ИИ)</button>
       <div class="small text-muted status"></div>
     </div>`);
   const statusEl = actions.querySelector(".status");
@@ -466,17 +477,18 @@ async function renderQueriesTab(container) {
         <button class="btn btn-sm btn-success add">+</button>
       </div>
     </div></div>`);
-  addForm.querySelector(".add").addEventListener("click", async () => {
+  const addBtn = addForm.querySelector(".add");
+  addBtn.addEventListener("click", () => {
     const kind = addForm.querySelector(".kind").value;
     const kw = addForm.querySelector(".kw").value.trim();
     const mp = parseInt(addForm.querySelector(".mp").value, 10) || 5;
-    if (!kw) return;
-    try {
+    if (!kw) { toast("Введите слова для поиска", { level: "bad" }); return; }
+    busy(addBtn, async () => {
       await api("/api/ma/scout/queries", { method: "POST", body: {
         kind, keywords: kw, category: kind === "part" ? "c223" : "c216", max_pages: mp } });
       S.overview = await api("/api/ma/scout/overview");
-      renderQueriesTab(container);
-    } catch (err) { alert("Ошибка: " + (err.message || err)); }
+      if (container.isConnected) renderQueriesTab(container);
+    });
   });
   root.appendChild(addForm);
 
@@ -504,21 +516,25 @@ async function renderQueriesTab(container) {
       (q.last_count !== null ? ` · найдено ${q.last_count}` : "") +
       (q.last_run_at ? ` · ${berlinTime(q.last_run_at)}` : "");
     if (!q.enabled) item.classList.add("opacity-50");
-    tgBtn.addEventListener("click", async () => {
-      try { await api(`/api/ma/scout/queries/${q.id}/toggle`, { method: "POST", body: {} });
-        S.overview = await api("/api/ma/scout/overview"); renderQueriesTab(container);
-      } catch (e) { alert("Ошибка: " + (e.message || e)); }
-    });
-    item.querySelector(".run").addEventListener("click", async () => {
-      try { await api("/api/ma/scout/run", { method: "POST", body: { query_id: q.id } });
-        S.overview.running = true; renderQueriesTab(container);
-      } catch (e) { alert("Ошибка: " + (e.message || e)); }
-    });
-    item.querySelector(".del").addEventListener("click", async () => {
-      if (!confirm("Удалить запрос?")) return;
-      try { await api(`/api/ma/scout/queries/${q.id}/delete`, { method: "POST", body: {} });
-        S.overview = await api("/api/ma/scout/overview"); renderQueriesTab(container);
-      } catch (e) { alert("Ошибка: " + (e.message || e)); }
+    tgBtn.addEventListener("click", () => busy(tgBtn, async () => {
+      await api(`/api/ma/scout/queries/${q.id}/toggle`, { method: "POST", body: {} });
+      S.overview = await api("/api/ma/scout/overview");
+      if (container.isConnected) renderQueriesTab(container);
+    }));
+    const runBtn = item.querySelector(".run");
+    runBtn.addEventListener("click", () => busy(runBtn, async () => {
+      await api("/api/ma/scout/run", { method: "POST", body: { query_id: q.id } });
+      S.overview.running = true;
+      if (container.isConnected) renderQueriesTab(container);
+    }));
+    const delBtn = item.querySelector(".del");
+    delBtn.addEventListener("click", async () => {
+      if (!(await confirmSheet(`Удалить запрос «${q.keywords}»?`, "Удалить"))) return;
+      busy(delBtn, async () => {
+        await api(`/api/ma/scout/queries/${q.id}/delete`, { method: "POST", body: {} });
+        S.overview = await api("/api/ma/scout/overview");
+        if (container.isConnected) renderQueriesTab(container);
+      });
     });
     list.appendChild(item);
   });
@@ -608,7 +624,7 @@ function renderShell(mount) {
       S.overview = await api("/api/ma/scout/overview");
       renderShell(mount);
     } catch (e) {
-      alert(`Ошибка: ${e.message ?? e}`);
+      fail(e);
       autoBtn.disabled = false;
       autoBtn.textContent = ov.auto_enabled ? "⏸ Выключить авто" : "▶️ Включить авто";
     }

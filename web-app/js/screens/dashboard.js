@@ -19,24 +19,34 @@ function statsBlock(d, sold) {
   const wrap = el(`<div></div>`);
 
   const g1 = el(`<div class="kgrid"></div>`);
-  g1.appendChild(kpi(p.red ?? 0, "ждут нас", "k-red", "#/pipeline"));
-  g1.appendChild(kpi(p.green ?? 0, "ждём клиента", "k-grn", "#/pipeline"));
-  g1.appendChild(kpi(p.drafts ?? 0, "готовых черновиков", "k-blu", "#/triage"));
-  g1.appendChild(kpi(p.autopilot_active ?? 0, "на автопилоте", "k-amb", "#/pipeline"));
+  g1.appendChild(kpi(p.red ?? 0, "ждут ответа", "k-red", "#/pipeline/red"));
+  g1.appendChild(kpi(p.green ?? 0, "жду клиента", "k-grn", "#/pipeline/green"));
+  g1.appendChild(kpi(p.drafts ?? 0, "черновиков к разбору", "k-blu", "#/triage"));
+  g1.appendChild(kpi(p.autopilot_active ?? 0, "на автопилоте", "k-amb", "#/pipeline/ap"));
   wrap.appendChild(g1);
 
   wrap.appendChild(el(`<div class="lsec"><span>Сегодня</span></div>`));
   const g2 = el(`<div class="kgrid k3"></div>`);
   g2.appendChild(kpi(t.new ?? "—", "новых писем"));
-  g2.appendChild(kpi(t.sent ?? "—", "отправлено"));
+  g2.appendChild(kpi(t.sent ?? "—", "ответов клиентам"));
   // «продано» — из /sales, как на экране «Продажи» (одно число везде, день по Берлину)
-  g2.appendChild(kpi(sold ? sold.count : "—", "продано", "k-grn", "#/sales"));
+  g2.appendChild(kpi(sold ? sold.count : "—", "продано", "k-grn", "#/sales/today"));
   wrap.appendChild(g2);
+  // авто-приветствия и письма на тестовый адрес — не «ответы клиентам», показываем отдельно
+  const extra = [];
+  if (t.sent_auto_ack) extra.push(`авто-приветствий: ${t.sent_auto_ack}`);
+  if (t.sent_test) extra.push(`на тестовый адрес: ${t.sent_test}`);
+  if (t.sent_external) extra.push(`написано на сайте Kleinanzeigen: ${t.sent_external}`);
+  if (extra.length) {
+    const n = el(`<div class="kpi-note"></div>`);
+    n.textContent = `Кроме того — ${extra.join(" · ")}`;
+    wrap.appendChild(n);
+  }
 
   wrap.appendChild(el(`<div class="lsec"><span>Продажи</span></div>`));
   const g3 = el(`<div class="kgrid"></div>`);
-  g3.appendChild(kpi(s7.count ?? "—", "за 7 дней", "", "#/sales"));
-  g3.appendChild(kpi(s30.count ?? "—", "за 30 дней", "", "#/sales"));
+  g3.appendChild(kpi(s7.count ?? "—", "за 7 дней", "", "#/sales/7d"));
+  g3.appendChild(kpi(s30.count ?? "—", "за 30 дней", "", "#/sales/30d"));
   wrap.appendChild(g3);
   return wrap;
 }

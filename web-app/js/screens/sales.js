@@ -3,12 +3,16 @@
 // остальное под «Подробнее»). Ссылка на найденные продажи с числом.
 // Разбивка по группам и поиск — всегда доступны, на Fold видны сразу.
 import { api } from "../api.js";
-import { el, setLoading, setError, eur, berlinTime, berlinDateISO, invalidateSoldToday } from "../utils.js";
+import { el, setLoading, setError, eur, berlinTime, berlinDateISO, invalidateSoldToday, plural } from "../utils.js";
 import { openSheet, closeSheet, menuSheet } from "../components/sheet.js";
 import { toast } from "../components/kit.js";
 
+// «7 дней» и «30 дней» — скользящие, те же окна, что плитки Обзора; «Месяц» и «Год» —
+// календарные по Берлину. Плитки Обзора и «продано сегодня» открывают свой период.
 const PERIODS = [
-  { key: "week", label: "Неделя" },
+  { key: "today", label: "Сегодня" },
+  { key: "7d", label: "7 дней" },
+  { key: "30d", label: "30 дней" },
   { key: "month", label: "Месяц" },
   { key: "year", label: "Год" },
   { key: "all", label: "Всё" },
@@ -20,12 +24,7 @@ const GROUPS = [
   { key: "year", label: "по годам" },
 ];
 const state = { period: "month", account_id: "", q: "", group_by: "day" };
-const PERIOD_TITLE = { week: "Эта неделя", month: "Этот месяц", year: "Этот год", all: "За всё время" };
-
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
-}
+const PERIOD_TITLE = { today: "Сегодня", "7d": "Последние 7 дней", "30d": "Последние 30 дней", month: "Этот месяц", year: "Этот год", all: "За всё время" };
 
 // ---- «+ Продажа» ----
 function addSaleSheet(accounts, onOk) {
@@ -174,7 +173,6 @@ function paint(mount, data) {
       <div class="tbar"><div class="fchips s-per"></div><div class="tbar-r"></div></div>
       <div class="s-actions">
         <button class="btn btn-primary s-add" type="button">➕ Продажа</button>
-        <a class="btn s-det" href="#/detected">🔍 Найденные продажи</a>
       </div>
       <div class="s-filters">
         <input type="search" class="form-control s-q" placeholder="Товар или покупатель…" aria-label="Поиск продаж">
@@ -237,6 +235,8 @@ function paint(mount, data) {
   mount.replaceChildren(root);
 }
 
-export async function render(mount) {
+export async function render(mount, params = {}) {
+  // #/sales/<период> — переход с плитки: показываем ровно то окно, чьё число нажали
+  if (params.period && PERIODS.some(p => p.key === params.period)) state.period = params.period;
   await load(mount);
 }

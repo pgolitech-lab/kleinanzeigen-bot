@@ -151,14 +151,3 @@ def classify(text: str, use_llm: bool = True) -> tuple[bool, str]:
         logger.warning("hot_buyer: Haiku не ответил (%s) — считаю не горячим", e)
         return False, f"неясно: {why}"
 
-
-def is_hot_row(row: Any) -> bool:
-    """Горячее ли письмо по сохранённой пометке (колонка is_hot, если её уже добавила db)."""
-    try:
-        return bool(row["is_hot"])
-    except (KeyError, IndexError, TypeError):
-        return False
-
-
-def hot_reason_text(reason: Optional[str]) -> str:
-    return f"🔥 горячий покупатель: {reason}" if reason else "🔥 горячий покупатель"

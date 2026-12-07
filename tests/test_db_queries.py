@@ -332,7 +332,23 @@ def test_list_clients_matches_legacy(tmp_db, seed):
         legacy = conn.execute(_LEGACY_LIST_CLIENTS).fetchall()
     new = tmp_db.list_clients()
     assert len(new) > 3
-    assert _rows(new) == _rows(legacy)
+    # last_ad_title / ad_titles — новые колонки (экран «Клиенты»), в эталоне их нет
+    assert _rows(new, ("last_ad_title", "ad_titles")) == _rows(legacy)
+
+
+def test_list_clients_last_ad_title_and_titles(tmp_db):
+    """Последний товар клиента (по id, пустые названия пропускаются) и все названия для поиска."""
+    _account(tmp_db)
+    with tmp_db.get_conn() as conn:
+        for title, st in (("Sitzbank Boxer", "sent"), ("Doppelsitz Ducato", "pending"), (None, "skipped_sold")):
+            conn.execute(
+                "INSERT INTO messages (account_id, direction, status, gmail_thread_id, buyer_name, "
+                "ad_title, de_client, created_at) VALUES (1, 'in', ?, ?, 'k@x', ?, 'q', '2026-10-01T10:00:00')",
+                (st, f"t-{title}", title))
+    c = tmp_db.list_clients()[0]
+    assert c["last_status"] == "skipped_sold"
+    assert c["last_ad_title"] == "Doppelsitz Ducato"
+    assert set(c["ad_titles"].split(",")) == {"Sitzbank Boxer", "Doppelsitz Ducato"}
 
 
 @pytest.mark.parametrize("seed", [1, 7, 42])
@@ -762,12 +778,9 @@ def test_sales_summary_all_three_sources_by_berlin_day(tmp_db, monkeypatch):
     # 1) из треда: mark_thread_sold — sold_at = utcnow; фиксируем «сейчас»
     mid = _in_row(tmp_db, "t-thread")
 
-    class _DT(datetime):
-        @classmethod
-        def utcnow(cls):
-            return datetime(2026, 10, 20, 21, 30)  # 23:30 по Берлину 20.10
     with monkeypatch.context() as mp:
-        mp.setattr(sales, "datetime", _DT)
+        # 23:30 по Берлину 20.10
+        mp.setattr(sales, "utcnow", lambda: datetime(2026, 10, 20, 21, 30))
         tmp_db.mark_thread_sold(mid, 90.0)
     # 2) ручная
     tmp_db.add_manual_sale(account_id=1, ad_title="X", ad_price=None,

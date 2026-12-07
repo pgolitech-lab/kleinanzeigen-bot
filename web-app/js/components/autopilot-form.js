@@ -4,31 +4,32 @@ import { api, LLM_TIMEOUT_MS } from "../api.js";
 import { el } from "../utils.js";
 
 
-export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
+// floor — минимальная цена товара со склада (если известна): предзаполняем поле
+export function buildAutopilotForm({threadId, floor = null, onSubmitComplete, onCancel}) {
   let lastPreview = null;  // closure-state для preview данных
 
   const form = el(`
     <div class="autopilot-form border rounded p-3 mt-3">
       <div class="fw-semibold small mb-2">🚀 Запустить автопилот</div>
       <div class="mb-2">
-        <label class="form-label small mb-1">Floor цена €</label>
+        <label class="form-label small mb-1">Не опускаться ниже, €</label>
         <input type="number" step="10" min="0" class="form-control floor-input" placeholder="1200" />
       </div>
       <div class="mb-3">
         <div class="form-check">
           <input class="form-check-input" type="radio" name="notify_mode" id="ap_silent" value="silent" checked>
-          <label class="form-check-label" for="ap_silent">🤫 Silent (тихо)</label>
+          <label class="form-check-label" for="ap_silent">🤫 Тихо (сообщу только об остановке)</label>
         </div>
         <div class="form-check">
           <input class="form-check-input" type="radio" name="notify_mode" id="ap_notify" value="notify">
-          <label class="form-check-label" for="ap_notify">🔔 Notify (пинг при каждом ответе)</label>
+          <label class="form-check-label" for="ap_notify">🔔 С уведомлением (о каждом ответе)</label>
         </div>
       </div>
 
       <div class="preview-block mb-3"></div>
 
       <div class="d-flex gap-2 flex-wrap">
-        <button class="btn btn-outline-info preview-btn">👁 Сгенерировать превью</button>
+        <button class="btn btn-outline-info preview-btn">👁 Показать пробный ответ</button>
         <button class="btn btn-primary save-btn">🚀 Старт</button>
         <button class="btn btn-outline-secondary cancel-btn">✕ Отмена</button>
       </div>
@@ -38,6 +39,7 @@ export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
 
   const errEl = form.querySelector(".form-error");
   const floorInput = form.querySelector(".floor-input");
+  if (floor != null && Number(floor) > 0) floorInput.value = String(Math.round(Number(floor)));
   const previewBlock = form.querySelector(".preview-block");
   const previewBtn = form.querySelector(".preview-btn");
   const saveBtn = form.querySelector(".save-btn");
@@ -65,7 +67,7 @@ export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
 
     const block = el(`
       <div class="border-top pt-3">
-        <div class="text-muted small mb-2 fw-semibold">👁 Превью первого ответа:</div>
+        <div class="text-muted small mb-2 fw-semibold">👁 Пробный первый ответ:</div>
         <div class="ru-block mb-2">
           <div class="text-muted small">RU (идея)</div>
           <div class="ru-text p-2 rounded bg-secondary-subtle"></div>
@@ -104,11 +106,11 @@ export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
     clearError();
     const {floor, mode} = readForm();
     if (Number.isNaN(floor) || floor <= 0) {
-      showError("Сначала задай floor цену");
+      showError("Сначала укажите цену, ниже которой не опускаться");
       return;
     }
     previewBtn.disabled = true;
-    previewBtn.textContent = "👁 Генерирую…";
+    previewBtn.textContent = "👁 Пишу пробный ответ…";
     try {
       const res = await api(`/api/ma/threads/${encodeURIComponent(threadId)}/autopilot/preview`, {
         timeoutMs: LLM_TIMEOUT_MS,
@@ -117,10 +119,10 @@ export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
       });
       renderPreview(res.preview);
     } catch (e) {
-      showError(`Превью не удалось: ${e.message ?? String(e)}`);
+      showError(`Пробный ответ не получился: ${e.message ?? String(e)}`);
     } finally {
       previewBtn.disabled = false;
-      previewBtn.textContent = lastPreview ? "👁 Перегенерировать" : "👁 Сгенерировать превью";
+      previewBtn.textContent = lastPreview ? "👁 Другой пробный ответ" : "👁 Показать пробный ответ";
     }
   }
 
@@ -132,7 +134,7 @@ export function buildAutopilotForm({threadId, onSubmitComplete, onCancel}) {
     clearError();
     const {floor, mode} = readForm();
     if (Number.isNaN(floor) || floor <= 0) {
-      showError("Введите положительное число для floor");
+      showError("Укажите цену, ниже которой не опускаться (число больше нуля)");
       return;
     }
     saveBtn.disabled = true;

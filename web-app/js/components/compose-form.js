@@ -4,7 +4,7 @@
 // уйдёт клиенту. compose больше не переводит повторно при отправке (см. modules/outgoing.py,
 // инцидент 2026-07-02: ответ на немецком без предпросмотра ушёл клиенту переведённым на русский).
 import { api, LLM_TIMEOUT_MS } from "../api.js";
-import { el, sendOutcome } from "../utils.js";
+import { el, sendOutcome, sendModeNote } from "../utils.js";
 import { tg, confirm as tgConfirm } from "../tg.js";
 
 // prefill — готовый предпросмотр от ИИ ({ru_text, translated, back_ru, target_lang}): оператор
@@ -29,6 +29,10 @@ export function buildComposeForm({ threadId, onSubmitComplete, onCancel, prefill
       <div class="form-error text-danger small mt-2 d-none"></div>
     </div>
   `);
+
+  // режим «письма не уходят» — виден до нажатия «Отправить»
+  const modeNote = sendModeNote();
+  if (modeNote) form.querySelector(".preview").prepend(modeNote);
 
   const textarea = form.querySelector(".ru-input");
   const errEl = form.querySelector(".form-error");

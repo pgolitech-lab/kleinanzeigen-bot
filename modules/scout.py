@@ -28,6 +28,7 @@ import re
 import time
 import unicodedata
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from html.parser import HTMLParser
 from typing import Any, Optional
 
@@ -616,7 +617,7 @@ def run_scout(
     try:
         with httpx.Client(headers=_HEADERS, timeout=30.0, follow_redirects=True) as client:
             for q in queries:
-                q_started = datetime.utcnow().isoformat()
+                q_started = utcnow().isoformat()
                 q_stats: dict[str, Any] = {"pages": 0}
                 try:
                     rows = scrape_query(client, q, page_delay_sec=page_delay_sec,
@@ -648,7 +649,7 @@ def run_scout(
                     summary["seen_by_kind"].get(q["kind"], 0) + len(rows))
                 db.update_scout_query(
                     q["id"],
-                    last_run_at=datetime.utcnow().isoformat(),
+                    last_run_at=utcnow().isoformat(),
                     last_count=len(rows),
                 )
                 summary["by_query"].append({
@@ -663,7 +664,7 @@ def run_scout(
     # и только для kind, по которому реально что-то нашли в этот раз (иначе блокировка
     # сайта → 0 результатов → не трогаем базу).
     if full_run:
-        cutoff = (datetime.utcnow() - timedelta(days=config.scout_stale_days())).isoformat()
+        cutoff = (utcnow() - timedelta(days=config.scout_stale_days())).isoformat()
         for kind in summary["kinds"]:
             if summary["seen_by_kind"].get(kind, 0) <= 0:
                 logger.warning("scout: kind=%s дал 0 результатов — деактивацию пропускаем", kind)

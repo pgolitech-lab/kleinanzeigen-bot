@@ -62,7 +62,9 @@ def _pi(tid, mid, title, kind, pend, pinned=False, ap=False, acc=1):
 
 PIPE = {"pinned": [_pi("T3", 301, "Pinned Sitzbank", "out", 0, pinned=True)],
         "red": [_pi("T1", 101, "Sitzbank Peugeot", "in", 1)],
-        "green": [_pi("T2", 201, "Tisch Eiche", "out", 0, ap=True, acc=2)], "accounts": ACCS}
+        "green": [_pi("T2", 201, "Tisch Eiche", "out", 0, ap=True, acc=2)], "accounts": ACCS,
+        "summary": {"waiting": 1, "waiting_client": 1, "sold_today_count": 0, "sold_today_eur": 0.0,
+                    "detected_pending": 1, "send_mode": "disabled"}}
 
 
 def _thread(tid, pending_mid):
@@ -180,7 +182,7 @@ def mock_get(path: str):
     if route == "/api/ma/stock/unlinked-sales":
         return 200, {"items": [{"thread_id": "T9", "ad_title": "2+1 старые 3 шт", "price_eur": 600}]}
     if route == "/api/ma/stock/month":
-        return 200, {"profit": 1340, "revenue": 2210, "cogs": 870, "invested": 1800, "sold_qty": 4,
+        return 200, {"profit": 1340, "revenue": 2210, "cogs": 870, "invested": 1800, "sold_qty": 4, "unlinked_sales": 2, "unlinked_sales_eur": 310,
                      "stock_end": {"qty": 4, "list_value": 3820},
                      "lots": [{"title": "Sitzbank T6", "qty_in": 4, "cost": 1800, "date": "2026-10-02T10:00:00", "payback": "not_yet", "payback_pct": 58}],
                      "products": [{"title": "Sitzbank 3er VW T6 Multivan", "sold": 2, "profit": 1100}, {"title": "Tisch T5", "sold": 2, "profit": 240}]}
@@ -201,7 +203,8 @@ def mock_get(path: str):
         return 200, _msg(mid, "T1", "pending" if mid == 101 else "sent")
     if route == "/api/ma/clients":
         return 200, {"clients": [{"email": "max@example.invalid", "display_name": "Max M.", "ad_count": 1,
-                                  "thread_count": 1, "msg_count": 3, "last_at": NOW, "last_status": "pending"}]}
+                                  "thread_count": 1, "msg_count": 3, "last_at": NOW, "last_status": "pending",
+                                  "last_ad_title": "Sitzbank Peugeot", "ad_titles": "Sitzbank Peugeot"}]}
     if re.match(r"^/api/ma/clients/.+/history$", route):
         return 200, {"buyer_email": "max@example.invalid", "display_name": "Max M.", "total_cost_usd": 0.01, "tags": [],
                      "note": "", "sold_count": 0, "total_negotiated_eur": 0, "last_active_thread_id": "T1",
@@ -227,7 +230,7 @@ def mock_get(path: str):
                      "anthropic_api_key": "sk-…xxxx", "telegram_bot_token": "…xxxx"}
     if route == "/api/ma/dashboard":
         return 200, {"pipeline": {"red": 1, "green": 1, "drafts": 1, "autopilot_active": 1},
-                     "today": {"new": 2, "sent": 1, "sold": 0},
+                     "today": {"new": 2, "sent": 1, "sold": 0, "sent_auto_ack": 1, "sent_test": 0},
                      "api_balance": {"snapshot_usd": None, "remaining_usd": None, "burn_per_day_usd": 0, "days_remaining": None},
                      "sales_7d": {"count": 0, "total_eur": 0.0}, "sales_30d": {"count": 1, "total_eur": 280.0}}
     if route == "/api/ma/market/seats":
@@ -260,6 +263,12 @@ def mock_get(path: str):
             "removed": False, "days_unseen": 0}]}
     if route == "/api/ma/scout/status":
         return 200, {"running": False, "started_at": None, "summary": None, "counts": counts}
+    if route == "/api/ma/market/duplicates":
+        return 200, {"groups": [], "danger": 0, "warn": 0, "ads_to_remove": 0}
+    if route == "/api/ma/market/repost":
+        return 200, {"items": []}
+    if route == "/api/ma/stock/types":
+        return 200, {"questions": [], "table": []}
     return 404, {"detail": f"mock: no fixture for {route}"}
 
 
@@ -368,7 +377,7 @@ async def handle_api(route, request):
 async def handle_any(route, request):
     u = request.url
     NET["all"] += 1
-    if "trycloudflare.com" in u:
+    if "trycloudflare.com" in u or "mini.caramba.tel" in u:
         return await handle_api(route, request)
     if u.startswith(BASE):
         if urllib.parse.urlparse(u).path.startswith("/api/"):
@@ -439,12 +448,13 @@ async def main():
 
             # --- 1. экраны ---
             pipe = await open_screen(page, "Входящие #/", "#/")
-            await open_screen(page, "Клиенты", "#/clients")
-            await open_screen(page, "Продажи", "#/sales")
+            await open_screen(page, "Сделки (вкладка)", "#/deals")
+            await open_screen(page, "Сделки/Клиенты", "#/clients")
+            await open_screen(page, "Сделки/Продажи", "#/sales")
             await open_screen(page, "Обзор", "#/dashboard")
-            await open_screen(page, "Рынок/Сиденья", "#/scout")
-            await open_screen(page, "Рынок/Поиск", "#/scout/search")
-            await open_screen(page, "Рынок/Карта (Машины)", "#/scout/map")
+            await open_screen(page, "Склад/Рынок/Сиденья", "#/scout")
+            await open_screen(page, "Склад/Рынок/Поиск", "#/scout/search")
+            await open_screen(page, "Склад/Рынок/Карта (Машины)", "#/scout/map")
             for tab, lbl in (("part", "Запчасти"), ("queries", "Запросы"), ("car", "Машины")):
                 CUR["label"] = f"Рынок/{lbl}"
                 NET["api"] = 0
@@ -457,7 +467,10 @@ async def main():
                 snap = await snapshot(page)
                 R["screens"].append({"label": f"Рынок/{lbl}", "hash": "#/scout/map", "ttfc_ms": None, "click_ok": ok,
                                      "api_requests": NET["api"], "all_requests": None, **snap})
-            await open_screen(page, "Проверка продаж", "#/detected")
+            await open_screen(page, "Сделки/Найденные", "#/detected")
+            await open_screen(page, "Склад/Товары", "#/stock")
+            await open_screen(page, "Склад/Отчёт", "#/stock/month")
+            await open_screen(page, "Ещё", "#/more")
             await open_screen(page, "Настройки", "#/settings")
 
             # первый тред из pipeline: с pending (red) приоритетно
@@ -524,7 +537,8 @@ async def main():
                 ch = f"#/client/{urllib.parse.quote(email, safe='')}"
                 await back_test("клиент (из Клиентов)", "#/clients", ch, ["#/clients"])
             await back_test("настройки (из Обзора)", "#/dashboard", "#/settings", ["#/dashboard"])
-            await back_test("проверка продаж (из Продаж)", "#/sales", "#/detected", ["#/sales"])
+            # «Найденные» теперь сегмент «Сделок» (корневой, без «Назад») — проверяем глубокий экран склада
+            await back_test("дубли (из Склада)", "#/stock", "#/stock/market", ["#/stock"])
             if pend_mid:
                 await back_test("review→тред (из Входящих)", "#/", f"#/review/{pend_mid}", ["#/", "#/pipeline", ""])
             # прямой заход на глубокий экран (истории нет)

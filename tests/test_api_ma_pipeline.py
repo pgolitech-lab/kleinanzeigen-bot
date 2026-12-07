@@ -38,7 +38,8 @@ def _row(**overrides):
 @pytest.fixture
 def client():
     """TestClient + замоканные config + db."""
-    with patch("modules.tg_init_data.config") as mc, \
+    with patch("web.api_ma.config.send_mode", return_value="disabled"), \
+         patch("modules.tg_init_data.config") as mc, \
          patch("web.api_ma.db") as mdb:
         mc.telegram_bot_token.return_value = TEST_BOT_TOKEN
         mc.telegram_authorized_ids.return_value = {"999"}
@@ -68,7 +69,8 @@ def test_pipeline_empty_returns_empty_sections(client):
     body = res.json()
     assert body == {"pinned": [], "red": [], "green": [], "accounts": [],
                     "summary": {"waiting": 0, "waiting_client": 0, "sold_today_count": 1,
-                                "sold_today_eur": 300.0, "detected_pending": 0}}
+                                "sold_today_eur": 300.0, "detected_pending": 0,
+                                "send_mode": "disabled"}}
 
 
 def test_pipeline_splits_by_last_event_kind(client):
@@ -157,6 +159,7 @@ def test_dashboard_and_pipeline_share_one_query(client):
     mdb.sales_summary.return_value = {"count": 0, "total_eur": 0.0}
     with patch("web.api_ma.config") as mcfg:
         mcfg.get.return_value = ""
+        mcfg.send_mode.return_value = "disabled"
         assert c.get("/api/ma/pipeline", headers=h).status_code == 200
         assert c.get("/api/ma/dashboard", headers=h).status_code == 200
     assert mdb.pipeline_threads.call_count == 1

@@ -6,7 +6,7 @@
 // свайп «Жду / Продано», долгое нажатие — выбор нескольких.
 // Опрос каждые 20 с, устаревшие ответы отбрасываются (см. paint).
 import { api } from "../api.js";
-import { el, setLoading, setError, soldToday } from "../utils.js";
+import { el, setLoading, setError, soldToday, plural, setSendMode, sendModeNote } from "../utils.js";
 import { confirmSheet, menuSheet } from "../components/sheet.js";
 import { threadRow, dealOf, shortTime } from "../components/thread-row.js";
 import { icon, toast } from "../components/kit.js";
@@ -49,30 +49,25 @@ function openThread(t) {
 
 // ---------- полоса-итог и плашки ----------
 
-function summaryStrip(data, mount) {
+// Одна строка вместо трёх плиток: «ждут/жду» уже есть в чипах-фильтрах со счётчиками,
+// здесь остаётся то, чего там нет — продано сегодня и найденные продажи.
+function metaRow(data) {
   const s = data.summary ?? {};
-  // единый счёт для полосы, чипов и значка вкладки: «ждут» = красные + закреплённые, где последним писал клиент
-  const pinIn = (data.pinned ?? []).filter(t => t.last_event_kind === "in").length;
-  const waiting = (data.red ?? []).length + pinIn;
-  const waitingClient = (data.green ?? []).length + (data.pinned ?? []).length - pinIn;
-  const strip = el(`<div class="sumstrip"></div>`);
-  const cell = (n, label, cls, onClick) => {
-    const c = el(`<button class="sc"><b></b><small></small></button>`);
-    if (cls) c.classList.add(cls);
-    c.querySelector("b").textContent = n;
-    c.querySelector("small").textContent = label;
-    c.addEventListener("click", onClick);
-    strip.appendChild(c);
-  };
-  cell(String(waiting), pinIn ? `ждут ответа (в т.ч. ${pinIn} закреплён)` : "ждут ответа", waiting ? "hot" : "", () => { state.status = "red"; renderWith(mount, data); });
-  cell(String(waitingClient), "ждём клиента", "", () => { state.status = "green"; renderWith(mount, data); });
-  const soldCell = (n, sumEur) => {
-    const sum = sumEur ? ` · ${Math.round(sumEur).toLocaleString("de-DE")} €` : "";
-    cell(`${n}${sum}`, "продано сегодня", n ? "good" : "", () => { location.hash = "#/sales"; });
-  };
-  if (s.sold_today_count != null) soldCell(s.sold_today_count, s.sold_today_eur);
-  else if (_soldToday) soldCell(_soldToday.count, _soldToday.eur);
-  return strip;
+  const row = el(`<div class="inb-meta"></div>`);
+  const sold = s.sold_today_count != null ? { count: s.sold_today_count, eur: s.sold_today_eur } : _soldToday;
+  if (sold) {
+    const a = el(`<a class="im-pill" href="#/sales/today"><span>Продано сегодня</span> <b></b></a>`);
+    const sum = sold.eur ? ` · ${Math.round(sold.eur).toLocaleString("de-DE")} €` : "";
+    a.querySelector("b").textContent = `${sold.count}${sum}`;
+    if (Number(sold.count) > 0) a.classList.add("good");
+    row.appendChild(a);
+  }
+  if (_detected.n) {
+    const a = el(`<a class="im-pill im-det" href="#/detected"><span>💰 Найдено продаж</span> <b></b> ›</a>`);
+    a.querySelector("b").textContent = String(_detected.n);
+    row.appendChild(a);
+  }
+  return row.children.length ? row : null;
 }
 
 // «Что сделать сейчас»: сколько ждут и кто дольше всех
@@ -82,20 +77,30 @@ function nextUp(data) {
   const oldest = waiting.reduce((a, b) => ((b.last_event_at || "") < (a.last_event_at || "") ? b : a));
   const b = el(`<button class="nextup" type="button"><span class="nu-t"></span><span class="nu-go">Открыть ›</span></button>`);
   const when = shortTime(oldest.last_event_at);
-  b.querySelector(".nu-t").textContent = `${waiting.length} ждут ответа · самое старое — ${oldest.buyer_display_name || "покупатель"}${when ? `, ${when}` : ""}`;
+  b.querySelector(".nu-t").textContent = `${waiting.length} ${plural(waiting.length, "ждёт", "ждут", "ждут")} ответа · самое старое — ${oldest.buyer_display_name || "покупатель"}${when ? `, ${when}` : ""}`;
   b.addEventListener("click", () => openThread(oldest));
   return b;
 }
 
-function detectedBanner(n) {
-  const b = el(`<a class="banner-detected" href="#/detected"><span class="bd-t"></span><span class="bd-go"><b>Проверить </b>›</span></a>`);
-  b.querySelector(".bd-t").textContent = `💰 Найдено продаж: ${n}`;
-  return b;
+// Сколько найденных продаж ждут проверки (null — ещё не знаем); для сегмента «Найденные»
+export function detectedCount() {
+  return _detected.n;
+}
+// Экран «Найденные» сообщает актуальное число (после загрузки, принятия, отклонения) —
+// бейдж сегмента и плашка во «Входящих» не расходятся со списком.
+const _detectedSubs = new Set();
+export function setDetectedCount(n) {
+  _detected = { n, at: Date.now() };
+  _detectedSubs.forEach(cb => { try { cb(n); } catch (e) { console.warn("[pipeline] detected sub failed:", e); } });
+}
+export function onDetectedCount(cb) {
+  _detectedSubs.add(cb);
+  return () => _detectedSubs.delete(cb);
 }
 
 // Счётчик найденных продаж: из summary, иначе отдельный запрос (раз в 5 мин)
 async function refreshDetected(data, mount) {
-  if (data.summary?.detected_pending != null) { _detected = { n: data.summary.detected_pending, at: Date.now() }; return; }
+  if (data.summary?.detected_pending != null) { setDetectedCount(data.summary.detected_pending); return; }
   // без summary — не чаще раза в 30 мин: /detected-sales на сервере переводит цитаты через LLM
   if (Date.now() - _detected.at < 1800000) return;
   _detected.at = Date.now();
@@ -114,7 +119,7 @@ async function refreshDetected(data, mount) {
 function toolbar(data, mount, counts) {
   const bar = el(`<div class="tbar"><div class="fchips"></div><div class="tbar-r"></div></div>`);
   const chips = bar.querySelector(".fchips");
-  [["all", "Все", counts.all], ["red", "Ждут ответа", counts.red], ["green", "Ждём", counts.green], ["ap", "Авто", counts.ap]]
+  [["all", "Все", counts.all], ["red", "Ждут ответа", counts.red], ["green", "Жду клиента", counts.green], ["ap", "Авто", counts.ap]]
     .forEach(([k, label, n]) => {
       if (k === "ap" && !n && state.status !== "ap") return;
       const c = el(`<button class="fchip"><span></span><b></b></button>`);
@@ -153,7 +158,7 @@ function toolbar(data, mount, counts) {
 
 const BULK = [
   ["pin", "📌 Закрепить"], ["unpin", "Открепить"], ["read", "Прочитано"],
-  ["unread", "Непрочитано"], ["wait", "✋ Жду"], ["close", "🗑 Убрать"],
+  ["unread", "Непрочитано"], ["wait", "✋ Жду клиента"], ["close", "Закрыть"],
 ];
 
 function selBar(data, mount) {
@@ -174,18 +179,24 @@ function bulkDock(data, mount) {
     b.addEventListener("click", async () => {
       const ids = [...sel.ids];
       if (!ids.length) return;
-      if (action === "close" && !(await confirmSheet(`Убрать ${ids.length} переписк(у/и) из входящих?`, "Убрать"))) return;
+      if (action === "close" && !(await confirmSheet(`Закрыть ${ids.length} ${plural(ids.length, "переписку", "переписки", "переписок")}?\nОни уйдут из Входящих. Если покупатель напишет снова — переписка вернётся.`, "Закрыть"))) return;
       dock.querySelectorAll("button").forEach(x => { x.disabled = true; });
+      let done = 0;
       try {
         if (action === "wait") {
-          // массового «Жду» у api нет — по одному
-          for (const id of ids) await api(`/api/ma/threads/${encodeURIComponent(id)}/wait`, { method: "POST" });
+          // массового «Жду» у api нет — по одному; считаем выполненные, чтобы при сбое сказать правду
+          for (const id of ids) {
+            await api(`/api/ma/threads/${encodeURIComponent(id)}/wait`, { method: "POST" });
+            done++;
+          }
         } else {
           await api("/api/ma/threads/bulk-action", { method: "POST", body: { thread_ids: ids, action } });
+          done = ids.length;
         }
-        toast(`Готово: ${label.replace(/^\S+\s/, "")} · ${ids.length}`, { level: "ok" });
+        toast(`Готово: ${label.replace(/^[^\p{L}]+/u, "")} · ${ids.length}`, { level: "ok" });
       } catch (e) {
-        toast(`Ошибка: ${e.message ?? e}`, { level: "bad", ms: 5000 });
+        const part = action === "wait" ? ` Выполнено ${done} из ${ids.length}.` : " Ничего не изменено.";
+        toast(`Ошибка: ${e.message ?? e}.${part}`, { level: "bad", ms: 7000 });
       }
       sel.active = false;
       sel.ids.clear();
@@ -198,6 +209,15 @@ function bulkDock(data, mount) {
 }
 
 // ---------- отрисовка ----------
+
+// Подсказку про жесты показываем, пока оператор не нажал «Понятно» (на этом устройстве)
+const GESTURE_HINT_KEY = "ma.hint.gestures";
+function gestureHintSeen() {
+  try { return localStorage.getItem(GESTURE_HINT_KEY) === "1"; } catch (e) { return true; }
+}
+function markGestureHintSeen() {
+  try { localStorage.setItem(GESTURE_HINT_KEY, "1"); } catch (e) { /* хранилище недоступно — подсказка уйдёт до перезахода */ }
+}
 
 function renderWith(mount, data) {
   const pinnedAll = data.pinned ?? [], redAll = data.red ?? [], greenAll = data.green ?? [];
@@ -215,10 +235,12 @@ function renderWith(mount, data) {
   if (sel.active) {
     container.appendChild(selBar(data, mount));
   } else {
+    const mn = sendModeNote();
+    if (mn) container.appendChild(mn);
     const nu = nextUp(data);
     if (nu) container.appendChild(nu);
-    container.appendChild(summaryStrip(data, mount));
-    if (_detected.n) container.appendChild(detectedBanner(_detected.n));
+    const meta = metaRow(data);
+    if (meta) container.appendChild(meta);
     container.appendChild(toolbar(data, mount, counts));
   }
 
@@ -231,13 +253,17 @@ function renderWith(mount, data) {
     } : openThread,
     onLongPress: () => { sel.active = true; sel.ids = new Set([t.thread_id]); renderWith(mount, data); },
     onWait: async th => {
+      if (th._waitBusy) return;   // второй тап, пока идёт первый запрос
+      th._waitBusy = true;
       try {
         await api(`/api/ma/threads/${encodeURIComponent(th.thread_id)}/wait`, { method: "POST" });
-        toast(`✋ Ждём ответа: ${th.buyer_display_name || "покупатель"}`, { level: "ok" });
+        toast(`✋ Жду клиента: ${th.buyer_display_name || "покупатель"} — убрано из «Ждут ответа»`, { level: "ok" });
         _cachedData = null;
         paint(mount);
       } catch (e) {
         toast(`Ошибка: ${e.message ?? e}`, { level: "bad", ms: 5000 });
+      } finally {
+        th._waitBusy = false;
       }
     },
     onSold: th => {
@@ -266,13 +292,25 @@ function renderWith(mount, data) {
   const green = greenAll.filter(t => matchFilter(t, "green"));
   section("Закреплённые", pinned, "pin");
   section("Ждут ответа", red, "hot");
-  section("Ждём клиента", green);
+  section("Жду клиента", green);
   if (!list.children.length) {
     const empty = el(`<div class="empty"><p></p></div>`);
     empty.prepend(icon("check"));
     empty.querySelector("p").textContent = state.status === "all" && !state.account
       ? "Пусто — на все письма ответили." : "Нет переписок по этому фильтру.";
+    if (state.status !== "all" || state.account) {
+      // фильтр переживает уход на другую вкладку — даём сбросить его прямо отсюда
+      const reset = el(`<button class="btn btn-sm" type="button">Сбросить фильтр ✕</button>`);
+      reset.addEventListener("click", () => { state.status = "all"; state.account = ""; renderWith(mount, data); });
+      empty.appendChild(reset);
+    }
     list.appendChild(empty);
+  }
+  // Разовая подсказка про жесты: свайп и долгое нажатие иначе не найти
+  if (!sel.active && red.length + green.length + pinned.length && !gestureHintSeen()) {
+    const hint = el(`<div class="ghint"><span>«⋯» или свайп строки влево — «Жду клиента» и «Продано». Долгое нажатие — выбрать несколько.</span><button type="button">Понятно</button></div>`);
+    hint.querySelector("button").addEventListener("click", () => { markGestureHintSeen(); hint.remove(); });
+    container.appendChild(hint);
   }
   container.appendChild(list);
   if (sel.active) container.appendChild(bulkDock(data, mount));
@@ -295,6 +333,7 @@ async function paint(mount) {
     // (таймер + ручное обновление) — устаревший ответ не рисуем и не кэшируем.
     if (!mount.isConnected || seq !== _paintSeq) return;
     _cachedData = data;
+    setSendMode(data.summary?.send_mode);
     refreshDetected(data, mount);
     if (data.summary?.sold_today_count == null) {
       soldToday(api).then(v => {
@@ -315,6 +354,7 @@ export async function render(mount, params) {
   sel.active = false;
   sel.ids.clear();
   _cachedData = null;
+  if (params?.filter) state.status = params.filter;   // пришли с плитки «Обзора»
   setLoading(mount, "Загружаю входящие…");
   await paint(mount);
   // Пока грузились, оператор ушёл на другой экран — таймеры не заводим

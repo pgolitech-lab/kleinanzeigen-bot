@@ -38,6 +38,7 @@ export function openSoldSheet(opts) {
         <input type="checkbox" class="form-check-input close-other">
         <span class="form-check-label">Закрыть остальные переговоры по этому объявлению</span>
       </label>
+      <div class="sold-hint">Отметьте, если товар был один: переписки других покупателей этого объявления уйдут из Входящих, писем им не отправится. Если штук несколько — не отмечайте.</div>
       <div class="form-error text-danger small my-2 d-none"></div>
       <div class="sheet-actions">
         <button class="btn cancel-btn">Отмена</button>

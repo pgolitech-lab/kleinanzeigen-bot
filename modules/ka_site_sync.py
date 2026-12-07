@@ -30,6 +30,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Callable, Iterator, Optional
 
 import database as db
@@ -116,7 +117,7 @@ def _pw_fingerprint(email_: str, password: str) -> str:
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
+    return utcnow()
 
 
 def block_status(account_id: int, creds: tuple[str, str],

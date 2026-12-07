@@ -4,8 +4,9 @@ import * as pipeline from "./screens/pipeline.js";
 import * as thread from "./screens/thread.js";
 import * as review from "./screens/review.js";
 import * as dashboard from "./screens/dashboard.js";
-import * as clients from "./screens/clients.js";
-import { setError, setLoading } from "./utils.js";
+import * as hubs from "./screens/hubs.js";
+import { setError, setLoading, leaveGuard } from "./utils.js";
+import { confirm as tgConfirm } from "./tg.js";
 import { hideBack, showBack, setTitle } from "./components/backbar.js";
 import { closeSheet, isSheetOpen, requestCloseSheet } from "./components/sheet.js";
 import { isSplit, layout, onLayoutChange } from "./layout.js";
@@ -13,11 +14,7 @@ import { isSplit, layout, onLayoutChange } from "./layout.js";
 // Редкие экраны грузятся лениво — при первом заходе, а не при старте MA.
 const client   = () => import("./screens/client.js");
 const settings = () => import("./screens/settings.js");
-const sales    = () => import("./screens/sales.js");
-const detected = () => import("./screens/detected.js");
 const market   = () => import("./screens/market.js");
-const mhub     = () => import("./screens/market-hub.js");
-
 const more     = () => import("./screens/more.js");
 const triage   = () => import("./screens/triage.js");
 const stock    = () => import("./screens/stock.js");
@@ -31,21 +28,25 @@ const ROUTES = [
   // flex — экран для Flip Flex Window («карман»): вместо списка — Разбор
   { pattern: /^#?\/?$/,                   screen: pipeline, root: true, list: "pipeline", flex: triage, title: "Входящие", params: () => ({}) },
   { pattern: /^#\/pipeline\/?$/,          screen: pipeline, root: true, list: "pipeline", flex: triage, title: "Входящие", params: () => ({}) },
+  // плитки «Обзора» ведут сразу на нужный фильтр Входящих
+  { pattern: /^#\/pipeline\/(red|green|ap)\/?$/, screen: pipeline, root: true, list: "pipeline", flex: triage, title: "Входящие", params: m => ({ filter: m[1] }) },
   { pattern: /^#\/triage\/?$/,            screen: triage, title: "Разбор", params: () => ({}) },
   { pattern: /^#\/dashboard\/?$/,         screen: dashboard, title: "Обзор", params: () => ({}) },
-  { pattern: /^#\/clients\/?$/,           screen: clients,  root: true, list: "clients", title: "Клиенты", params: () => ({}) },
-  { pattern: /^#\/sales\/?$/,             screen: sales,    root: true, title: "Продажи", params: () => ({}) },
-  { pattern: /^#\/(?:stock|listings)\/?$/, screen: stock,  root: true, list: "stock", title: "Склад", params: () => ({}) },
+  // «Сделки»: Клиенты · Продажи · Найденные (сегменты — screens/hubs.js)
+  { pattern: /^#\/(?:deals|clients)\/?$/, screen: hubs.dealsClients,  root: true, list: "clients", title: "Сделки", params: () => ({}) },
+  { pattern: /^#\/sales(?:\/(today|7d|30d|week|month|year|all))?\/?$/, screen: hubs.dealsSales, root: true, title: "Сделки", params: m => ({ period: m[1] === "week" ? "7d" : m[1] }) },
+  { pattern: /^#\/detected\/?$/,          screen: hubs.dealsDetected, root: true, title: "Сделки", params: () => ({}) },
+  // «Склад»: Товары · Рынок · Отчёт
+  { pattern: /^#\/(?:stock|listings)\/?$/, screen: hubs.stockGoods, root: true, list: "stock", title: "Склад", params: () => ({}) },
+  { pattern: /^#\/stock\/month\/?$/,      screen: hubs.stockMonth,  root: true, title: "Склад", params: () => ({ view: "month" }) },
+  { pattern: /^#\/(?:scout|market)\/?$/,          screen: hubs.stockMarket, root: true, title: "Склад", params: () => ({ tab: "seats" }) },
+  { pattern: /^#\/scout\/(?:map|legacy)\/?$/,     screen: hubs.stockMarket, root: true, title: "Склад", params: () => ({ tab: "map" }) },
+  { pattern: /^#\/scout\/search\/?$/,             screen: hubs.stockMarket, root: true, title: "Склад", params: () => ({ tab: "search" }) },
   { pattern: /^#\/stock\/questions\/?$/,  screen: stock,  title: "Тот же товар?", params: () => ({ view: "questions" }) },
   { pattern: /^#\/stock\/market\/?$/,     screen: market, title: "Дубли и перевыкладывание", params: () => ({}) },
   { pattern: /^#\/stock\/types\/?$/,      screen: stock,  title: "Типы и себестоимость", params: () => ({ view: "types" }) },
-  { pattern: /^#\/stock\/month\/?$/,      screen: stock,  title: "Отчёт за месяц", params: () => ({ view: "month" }) },
   { pattern: /^#\/stock\/(\d+)\/?$/,       screen: stock,  list: "stock", title: "Товар", params: m => ({ id: m[1] }), key: p => p.id },
-  { pattern: /^#\/scout\/?$/,                    screen: mhub, title: "Рынок", params: () => ({ tab: "seats" }) },
-  { pattern: /^#\/scout\/(?:map|legacy)\/?$/,     screen: mhub, title: "Рынок", params: () => ({ tab: "map" }) },
-  { pattern: /^#\/scout\/search\/?$/,             screen: mhub, title: "Рынок", params: () => ({ tab: "search" }) },
   { pattern: /^#\/more\/?$/,              screen: more,     root: true, title: "Ещё", params: () => ({}) },
-  { pattern: /^#\/detected\/?$/,          screen: detected, title: "Найденные продажи", params: () => ({}) },
   { pattern: /^#\/thread\/([^/]+)\/msg\/(.+)$/,  screen: thread, list: "pipeline", title: "Переписка", params: m => ({ thread_id: decodeURIComponent(m[1]), focus_msg_id: decodeURIComponent(m[2]) }), key: p => p.thread_id },  // focused deep-link
   { pattern: /^#\/thread\/([^/]+)\/?$/,         screen: thread, list: "pipeline", title: "Переписка", params: m => ({ thread_id: decodeURIComponent(m[1]) }), key: p => p.thread_id },
   { pattern: /^#\/client\/(.+)$/,         screen: client, list: "clients", title: "Клиент", params: m => ({ email: decodeURIComponent(m[1]) }), key: p => p.email },
@@ -55,7 +56,7 @@ const ROUTES = [
 ];
 
 // Экраны-списки для левой панели (широкий экран)
-const LISTS = { pipeline, clients, stock };
+const LISTS = { pipeline, clients: hubs.dealsClients, stock: hubs.stockGoods };
 
 // Модуль экрана: уже загруженный или ленивый загрузчик () => import(...).
 async function loadScreen(screen) {
@@ -77,21 +78,31 @@ function navigateBack() {
   }
   // Используем browser history если есть куда — это сохраняет «откуда пришёл»
   // (например из /detected открыл тред → back возвращает в /detected, не /pipeline).
-  // Если истории нет — fallback на /pipeline.
+  // Если истории нет — к родителю раздела (parentOf).
   if (window.history.length > 1) {
     const before = location.hash;
     window.history.back();
     // Если через 100мс hash не изменился (history.back ничего не сделал) — fallback
     setTimeout(() => {
       if (location.hash === before) {
-        location.hash = "#/pipeline";
+        location.hash = parentOf(before);
       }
     }, 100);
     return;
   }
-  if (location.hash !== "#/pipeline" && location.hash) {
-    location.hash = "#/pipeline";
+  const up = parentOf(location.hash);
+  if (location.hash && location.hash !== up) {
+    location.hash = up;
   }
+}
+
+// Родитель экрана, когда истории нет (открыли ссылкой из бота): «Назад» ведёт
+// в свой раздел, а не всегда во «Входящие».
+function parentOf(hash) {
+  if (/^#\/stock\//.test(hash)) return "#/stock";
+  if (/^#\/client\//.test(hash)) return "#/clients";
+  if (/^#\/(settings|accounts|dashboard)/.test(hash)) return "#/more";
+  return "#/pipeline";
 }
 
 // Заглушка правой панели, когда слева список, а ничего не открыто
@@ -114,6 +125,7 @@ export function start(app) {
   // при открытии треда); пересоздаётся только при смене списка.
   let listState = { name: null, mount: null };
   let route = null, routeParams = null, routeMatch = null;
+  let lastHash = null;
 
   function renderInto(mount, screen, params) {
     if (typeof screen === "function") setLoading(mount);
@@ -160,6 +172,20 @@ export function start(app) {
     if (!hash.startsWith("#/")) {
       hash = "#/";
     }
+    // Несохранённый ввод на экране (Настройки): сначала спросить. Адрес возвращаем
+    // на место, экран не трогаем — набранное остаётся.
+    if (leaveGuard.fn && lastHash != null && hash !== lastHash) {
+      const q = leaveGuard.fn();
+      if (q) {
+        const target = location.hash;
+        history.replaceState(null, "", lastHash);
+        window.dispatchEvent(new Event("ma:hash-reverted"));
+        tgConfirm(q).then(ok => { if (ok) { leaveGuard.fn = null; location.hash = target; } });
+        return;
+      }
+    }
+    leaveGuard.fn = null;
+    lastHash = hash;
     // Шит прошлого экрана не должен висеть поверх нового (B-01)
     closeSheet();
     const r = ROUTES.find(x => x.pattern.test(hash));

@@ -7,6 +7,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -19,8 +20,6 @@ DB_PATH = Path(__file__).parent / "kleinanzeigen.db"
 # не ботом (импорт с сайта Kleinanzeigen): для истории, pipeline, напоминалок, уроков
 # и досье это такой же наш ответ.
 SENT_STATUSES = ("sent", "sent_debug", "sent_external")
-SENT_STATUSES_SQL = "(" + ", ".join(f"'{s}'" for s in SENT_STATUSES) + ")"
-
 # Одно соединение на поток (APScheduler-воркеры, threadpool FastAPI). Раньше на
 # каждый вызов открывалось новое соединение + PRAGMA journal_mode — ~2 мс на
 # простейший SELECT. Ключ — путь к БД: тесты подменяют DB_PATH на временный файл.
@@ -634,13 +633,13 @@ def init_db() -> None:
                 "UPDATE ad_briefs SET sold_at = NULL, updated_at = ? "
                 "WHERE ad_id IN ('3391997887', '3378070882', '3398862667') "
                 "AND sold_at IS NOT NULL",
-                (datetime.utcnow().isoformat(),),
+                (utcnow().isoformat(),),
             )
             conn.execute(
                 "INSERT INTO settings (key, value, updated_at) VALUES "
                 "('migr_clear_adbrief_sold_3', '1', ?) ON CONFLICT(key) DO UPDATE SET "
                 "value = '1', updated_at = excluded.updated_at",
-                (datetime.utcnow().isoformat(),),
+                (utcnow().isoformat(),),
             )
             invalidate_settings_cache()
 
@@ -681,7 +680,7 @@ def add_account(
             """,
             (name, gmail_email, gmail_app_password,
              kleinanzeigen_email, kleinanzeigen_password,
-             datetime.utcnow().isoformat()),
+             utcnow().isoformat()),
         )
         return cur.lastrowid
 
@@ -702,12 +701,6 @@ def update_account(account_id: int, **fields: Any) -> None:
                      (*fields.values(), account_id))
 
 
-def delete_account(account_id: int) -> None:
-    """Удалить аккаунт (вместе с его сообщениями через CASCADE)."""
-    with get_conn() as conn:
-        conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
-
-
 # --- MESSAGES ---
 
 def add_message(account_id: int, direction: str, **fields: Any) -> int:
@@ -717,7 +710,7 @@ def add_message(account_id: int, direction: str, **fields: Any) -> int:
     реальной email Date), иначе текущее UTC.
     """
     fields = {
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": utcnow().isoformat(),
         **fields,
         "account_id": account_id,
         "direction": direction,
@@ -824,7 +817,7 @@ def start_thread_autopilot(
     """Включить (или переактивировать) автопилот для треда."""
     if not thread_id:
         return
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with get_conn() as conn:
         # UPSERT: если уже была запись (например stopped) — переактивируем
         conn.execute(
@@ -869,7 +862,7 @@ def stop_thread_autopilot(thread_id: str, reason: str) -> None:
         conn.execute(
             "UPDATE thread_autopilot SET active = 0, stopped_at = ?, stop_reason = ? "
             "WHERE gmail_thread_id = ?",
-            (datetime.utcnow().isoformat(), reason, thread_id),
+            (utcnow().isoformat(), reason, thread_id),
         )
 
 
@@ -879,7 +872,7 @@ def add_card_dispatch(message_id: int, chat_id: str, tg_msg_id: int) -> None:
         conn.execute(
             "INSERT INTO card_dispatches (message_id, chat_id, tg_msg_id, sent_at) "
             "VALUES (?, ?, ?, ?)",
-            (message_id, str(chat_id), tg_msg_id, datetime.utcnow().isoformat()),
+            (message_id, str(chat_id), tg_msg_id, utcnow().isoformat()),
         )
 
 
@@ -887,37 +880,6 @@ def clear_card_dispatches(message_id: int) -> None:
     """Удалить ВСЕ dispatches для message_id (перед новым fanout-ом, чтоб не было stale)."""
     with get_conn() as conn:
         conn.execute("DELETE FROM card_dispatches WHERE message_id = ?", (message_id,))
-
-
-def list_card_dispatches(message_id: int) -> list[sqlite3.Row]:
-    """Все fanout-копии карточки message_id (для broadcast-обновления)."""
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT * FROM card_dispatches WHERE message_id = ? ORDER BY id",
-            (message_id,),
-        ).fetchall()
-
-
-def mark_card_dispatch_read(message_id: int, chat_id: str, reader_label: str) -> None:
-    """Пометить что оператор (chat_id) прочитал уведомление. reader_label = 'Имя · ЧЧ:ММ'."""
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE card_dispatches SET read_by = ? WHERE message_id = ? AND chat_id = ?",
-            (reader_label, message_id, str(chat_id)),
-        )
-
-
-def list_thread_dispatches(gmail_thread_id: str) -> list[sqlite3.Row]:
-    """Все fanout-копии всех мини-карточек треда (для broadcast thread-state)."""
-    if not gmail_thread_id:
-        return []
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT cd.* FROM card_dispatches cd "
-            "JOIN messages m ON m.id = cd.message_id "
-            "WHERE m.gmail_thread_id = ? ORDER BY cd.id",
-            (gmail_thread_id,),
-        ).fetchall()
 
 
 # --- SETTINGS ---
@@ -982,7 +944,7 @@ def set_setting(key: str, value: Optional[str]) -> None:
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                                                updated_at = excluded.updated_at
                 """,
-                (key, value, datetime.utcnow().isoformat()),
+                (key, value, utcnow().isoformat()),
             )
             if conn.in_transaction:
                 _local.settings_dirty = True
@@ -1016,7 +978,7 @@ def upsert_ad_brief(
     key_facts_json: Optional[str],
 ) -> None:
     """Записать или обновить бриф объявления."""
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with get_conn() as conn:
         conn.execute(
             """
@@ -1033,15 +995,6 @@ def upsert_ad_brief(
             """,
             (ad_id, ad_title, ad_url, ad_price, brief_md, key_facts_json, now, now),
         )
-
-
-def list_ad_briefs(limit: int = 100) -> list[sqlite3.Row]:
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT * FROM ad_briefs ORDER BY updated_at DESC LIMIT ?", (limit,)
-        ).fetchall()
-
-
 
 
 # re-export scout-функций (перенесены в modules/db_scout.py)
@@ -1063,10 +1016,8 @@ from modules.db_scout import (  # noqa: F401
     list_unverified_scout_listings,
     get_scout_effective_kinds,
     set_scout_verified_kind,
-    reset_scout_verification,
     apply_scout_correction,
     recent_scout_corrections,
-    list_scout_corrections,
 )
 
 # re-export thread-функций (перенесены в modules/db_threads.py)
@@ -1084,7 +1035,6 @@ from modules.db_threads import (  # noqa: F401
     record_our_offer,
     mark_processed,
     known_message_ids_since,
-    append_extra_note,
     find_by_gmail_message_id,
     has_recent_identical_incoming,
     find_reminder_candidates,
@@ -1094,7 +1044,6 @@ from modules.db_threads import (  # noqa: F401
     find_related_inquiries,
     list_threads_for_client,
     pipeline_threads,
-    list_threads,
     get_client_profile,
     upsert_client_profile,
     get_thread_flags,

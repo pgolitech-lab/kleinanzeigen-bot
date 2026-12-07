@@ -6,7 +6,7 @@
 //   #/stock/month      — отчёт за месяц.
 // Неизвестные деньги/остаток (None) показываем как «—», не как 0.
 import { api } from "../api.js";
-import { el, setLoading, setError, eur, berlinTime, parseEur } from "../utils.js";
+import { el, setLoading, setError, eur, berlinTime, parseEur, plural } from "../utils.js";
 import { openSheet, closeSheet, menuSheet, confirmSheet } from "../components/sheet.js";
 import { setTitle } from "../components/backbar.js";
 import { icon, toast } from "../components/kit.js";
@@ -61,7 +61,6 @@ async function renderList(mount) {
       <div class="st-banners"></div>
       <div class="st-actions">
         <button class="btn btn-primary st-in" type="button">➕ Приход</button>
-        <a class="btn st-month" href="#/stock/month">📊 Отчёт за месяц</a>
         <a class="btn st-market" href="#/stock/market">🧭 Дубли и перевыкладывание</a>
         <a class="btn st-types" href="#/stock/types">🏷 Типы и себестоимость</a>
       </div>
@@ -514,6 +513,14 @@ async function renderMonth(mount, ym = null) {
     t.querySelector("small").textContent = l;
     tiles.appendChild(t);
   });
+  // Продажи месяца, не привязанные к товару: в прибыль не вошли — говорим об этом прямо,
+  // иначе «Продажи» и «Отчёт» расходятся без объяснения
+  if (r.unlinked_sales > 0) {
+    const n = r.unlinked_sales;
+    const warn = el(`<a class="m-unl" href="#/stock/questions"></a>`);
+    warn.textContent = `+ ${n} ${plural(n, "продажа", "продажи", "продаж")} на ${money(r.unlinked_sales_eur)} без товара — в отчёт не ${n === 1 ? "вошла" : "вошли"}. Разобрать →`;
+    tiles.after(warn);
+  }
   const lots = r.lots ?? [];
   const ll = root.querySelector(".m-lots-l");
   lots.forEach(l => {

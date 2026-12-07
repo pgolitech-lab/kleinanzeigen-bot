@@ -1,27 +1,22 @@
 // 👥 Клиенты (v3): поиск + строки «аватар · имя · статус · обращений/товаров».
 // Тап → карточка клиента (#/client/<email>); на Fold список слева, карточка справа.
 import { api } from "../api.js";
-import { el, setLoading, setError } from "../utils.js";
+import { el, setLoading, setError, plural } from "../utils.js";
 import { avatar } from "../components/kit.js";
 import { shortTime } from "../components/thread-row.js";
 
 // Статус последнего события → короткая метка для продажника
 const STATUS = {
   pending: ["hot", "ждёт ответа"], new: ["hot", "ждёт ответа"], edited: ["hot", "ждёт ответа"], approved: ["hot", "ждёт ответа"],
-  sent: ["", "ждём клиента"], sent_debug: ["", "ждём клиента"], sent_external: ["", "ждём клиента"],
-  skipped_sold: ["good", "купил"], skipped: ["mut", "закрыто"], archived: ["mut", "архив"],
+  sent: ["", "жду клиента"], sent_debug: ["", "жду клиента"], sent_external: ["", "жду клиента"],
+  skipped_sold: ["mut", "объявление продано"], skipped: ["mut", "закрыто"], archived: ["mut", "архив"],
 };
-
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
-}
 
 function clientRow(c) {
   const a = el(`
     <a class="crow">
       <span class="cr-av"></span>
-      <span class="cr-main"><span class="cr-1"><b></b><time></time></span><span class="cr-2"><span class="cr-st"></span><span class="cr-meta"></span></span></span>
+      <span class="cr-main"><span class="cr-1"><b></b><time></time></span><span class="cr-2"><span class="cr-st"></span><span class="cr-meta"></span></span><span class="cr-3"></span></span>
     </a>`);
   a.href = `#/client/${encodeURIComponent(c.email)}`;
   a.dataset.key = c.email;
@@ -34,6 +29,9 @@ function clientRow(c) {
   const n = c.thread_count ?? 0, ads = c.ad_count ?? 0;
   a.querySelector(".cr-meta").textContent =
     `${n} ${plural(n, "обращение", "обращения", "обращений")} · ${ads} ${plural(ads, "товар", "товара", "товаров")}`;
+  // последний товар, о котором писал клиент — чтобы узнать его без открытия карточки
+  const ad = a.querySelector(".cr-3");
+  if (c.last_ad_title) ad.textContent = c.last_ad_title; else ad.remove();
   return a;
 }
 
@@ -43,7 +41,8 @@ function applyFilter(listEl, q) {
   const term = (q || "").trim().toLowerCase();
   const filtered = !term ? _all : _all.filter(c =>
     (c.display_name || "").toLowerCase().includes(term) ||
-    (c.email || "").toLowerCase().includes(term));
+    (c.email || "").toLowerCase().includes(term) ||
+    (c.ad_titles || c.last_ad_title || "").toLowerCase().includes(term));
   listEl.replaceChildren();
   if (!filtered.length) {
     listEl.appendChild(el(`<div class="empty"><p>Никого не нашли</p></div>`));
@@ -65,7 +64,7 @@ export async function render(mount) {
   _all = data.clients ?? [];
   const root = el(`
     <div class="clients">
-      <input type="search" class="form-control search" placeholder="Имя или почта…" aria-label="Поиск клиента">
+      <input type="search" class="form-control search" placeholder="Имя, почта или товар…" aria-label="Поиск клиента">
       <div class="lsec"><span>Клиенты</span><i></i></div>
       <div class="clist"></div>
     </div>`);

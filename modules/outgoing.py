@@ -11,6 +11,7 @@
 
 import logging
 from datetime import datetime
+from modules.clock import utcnow
 from typing import Any
 
 import config
@@ -233,14 +234,14 @@ def _send_reply(msg: Any) -> dict[str, Any]:
         except Exception:
             logger.exception("drain_deferred_thread fail после SMTP")
 
-    sent_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    sent_at = utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
     db.update_message(
         msg["id"],
         status="sent" if mode == "production" else "sent_debug",
         # Сохраняем outgoing Message-ID в отдельной колонке, НЕ перезаписываем gmail_message_id
         # (там лежит ID buyer's incoming — нужен для дедупа и In-Reply-To).
         sent_message_id=sent_message_id,
-        sent_at=datetime.utcnow().isoformat(),
+        sent_at=utcnow().isoformat(),
     )
     logger.info(
         "[SEND %s] msg=%s → %s%s",

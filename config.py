@@ -42,7 +42,6 @@ DEFAULTS: dict[str, str] = {
     # Максимальный возраст inquiry в днях (по Date-header). Старше — скип.
     # 0 = без лимита (для дебага). Защита от древних писем по проданным/удалённым объявлениям.
     "inquiry_max_age_days": "7",
-    "backup_interval_hours": "24",
     "max_discount_percent": "10",
     # Автопилот: персистентный cap на кол-во авто-отправок на тред. Теневого режима нет —
     # включённый на треде автопилот отвечает сам (решение владельца 2026-10-20).
@@ -67,17 +66,6 @@ DEFAULTS: dict[str, str] = {
     # по всем messages с created_at > snapshot_at.
     "api_balance_snapshot_usd": "",  # напр. "17.92"
     "api_balance_snapshot_at": "",   # ISO datetime, напр. "2026-05-04 00:00:00"
-
-    # --- Параметры стиля чат-пузырей в веб-морде (/threads/{id}, /clients/{email}) ---
-    # Все значения числовые, единицы — в комментариях. Меняются через /settings → секция «💬 Стиль чата»
-    "chat_font_em": "1.0",            # размер шрифта пузыря (em от родителя)
-    "chat_padding_v_rem": "0.25",     # верт. padding пузыря (rem)
-    "chat_padding_h_rem": "0.55",     # гор. padding пузыря (rem)
-    "chat_max_width_pct": "62",       # макс. ширина пузыря (%)
-    "chat_radius_rem": "0.5",         # border-radius пузыря (rem)
-    "chat_row_gap_rem": "0.35",       # промежуток между рядами (rem)
-    "chat_meta_font_em": "0.78",      # шрифт мета-строки (📤 timestamp · sent)
-    "chat_secondary_font_em": "0.92", # шрифт RU-перевода (от шрифта пузыря)
 
     # --- SLA: напоминание оператору, что входящее ждёт ответа (modules/sla.py) ---
     "sla_enabled": "1",
@@ -152,10 +140,6 @@ def set(key: str, value: str) -> None:
 
 # --- Удобные обёртки для частых ключей ---
 
-def anthropic_api_key() -> str:
-    return get("anthropic_api_key") or ""
-
-
 def claude_model() -> str:
     return get("claude_model") or DEFAULTS["claude_model"]
 
@@ -216,10 +200,6 @@ def gmail_from_filter() -> str:
 def inquiry_max_age_days() -> int:
     """Макс. возраст входящего inquiry. 0 = без лимита."""
     return get_int("inquiry_max_age_days", 7)
-
-
-def backup_interval_hours() -> int:
-    return get_int("backup_interval_hours", 24)
 
 
 def max_discount_percent() -> int:
@@ -292,10 +272,6 @@ def scout_stale_days() -> int:
 
 def polling_paused() -> bool:
     return (get("polling_paused") or "0").strip() == "1"
-
-
-def set_polling_paused(paused: bool) -> None:
-    set("polling_paused", "1" if paused else "0")
 
 
 if __name__ == "__main__":

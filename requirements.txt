@@ -1,11 +1,6 @@
 fastapi
 uvicorn[standard]
-anthropic
 playwright
 apscheduler
-google-api-python-client
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
 pytest
 httpx

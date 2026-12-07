@@ -9,10 +9,10 @@
 // серверный 409-guard в /send — последняя линия.
 import { api, API_BASE, LLM_TIMEOUT_MS } from "../api.js";
 import { postSend, announceSend } from "../components/send.js";
-import { el, berlinTime, setLoading, setError, sendOutcome, parseEur, accountColor } from "../utils.js";
+import { el, berlinTime, setLoading, setError, sendOutcome, parseEur, accountColor, setSendMode, sendModeNote } from "../utils.js";
 import { openSoldSheet } from "../components/sold-sheet.js";
 import { setTitle } from "../components/backbar.js";
-import { openSheet, closeSheet, menuSheet, confirmSheet } from "../components/sheet.js";
+import { openSheet, closeSheet, requestCloseSheet, menuSheet, confirmSheet } from "../components/sheet.js";
 import { buildEditForm } from "../components/edit-form.js";
 import { buildComposeForm } from "../components/compose-form.js";
 import { buildAutopilotForm } from "../components/autopilot-form.js";
@@ -73,6 +73,7 @@ export async function render(mount, params, opts = {}) {
       data = await openThreadReq(params.thread_id, null);
       if (data.review && !PENDING_STATUSES.has(data.review.status)) { data.review = null; data.lock = null; }
     }
+    setSendMode(data.send_mode);   // плашка «письма не уходят» в листах отправки
     const review = data.review;
     if (review && data.lock?.acquired) {
       if (!mount.isConnected) {
@@ -735,6 +736,8 @@ function renderThread(mount, params, data, opts = {}) {
         </div>
       </div>`);
     box.querySelector(".f-text").textContent = text || "(текст пуст)";
+    const modeNote = sendModeNote();
+    if (modeNote) { modeNote.addEventListener("click", () => closeSheet()); box.prepend(modeNote); }
     const mirror = review?.draft?.ru_translation;
     const ruEl = box.querySelector(".f-ru");
     if (mirror && mirror !== text) ruEl.textContent = `RU: ${mirror}`; else ruEl.remove();
@@ -783,7 +786,10 @@ function renderThread(mount, params, data, opts = {}) {
           statusEl.textContent = `Проверено: язык клиента (${langName(clientLang)})`;
         } else {
           statusEl.textContent = "";
-          block(`ИИ определил язык текста: ${langName(r?.detected_lang || "?")}, а клиент пишет: ${langName(clientLang)}. Переведите или явно разрешите отправку.`);
+          // язык не назван — это не «другой язык», а несработавшая проверка: так и говорим
+          block(r?.detected_lang
+            ? `ИИ определил язык текста: ${langName(r.detected_lang)}, а клиент пишет: ${langName(clientLang)}. Переведите или явно разрешите отправку.`
+            : `Язык текста не определён (клиент пишет: ${langName(clientLang)}). Нажмите «Перевести» — или проверьте сами и отметьте галочку.`);
         }
         sync();
       }).catch(() => {
@@ -885,7 +891,7 @@ function renderThread(mount, params, data, opts = {}) {
     const form = buildComposeForm({
       threadId: params.thread_id,
       onSubmitComplete: res => { closeSheet(); render(mount, params, {sendResult: res ?? {}}); },
-      onCancel: () => closeSheet(),
+      onCancel: () => requestCloseSheet(),   // набранный текст — только с подтверждением
     });
     openSheet(form, "✉️ Написать клиенту");
   }
@@ -899,7 +905,7 @@ function renderThread(mount, params, data, opts = {}) {
   async function waitHandler() {
     try {
       await api(`/api/ma/threads/${encodeURIComponent(params.thread_id)}/wait`, {method: "POST"});
-      toast(`✋ Ждём ответа: ${h.buyer_display_name || "покупатель"}`);
+      toast(`✋ Жду клиента: ${h.buyer_display_name || "покупатель"} — убрано из «Ждут ответа»`);
       // с телефона — обратно во Входящие (S-05); на Fold список и так слева
       if (!document.querySelector("#app.has-list")) location.hash = "#/pipeline";
       else render(mount, params);
@@ -912,19 +918,19 @@ function renderThread(mount, params, data, opts = {}) {
     const form = buildEditForm({
       msgId, field: "instruction", review,
       onSubmitComplete: () => { closeSheet(); render(mount, params); },
-      onCancel: () => closeSheet(),
+      onCancel: () => requestCloseSheet(),
       onError: msg => toast(`Ошибка: ${msg}`, { level: "bad", ms: 5000 }),
     });
     openSheet(form, "📝 Своя инструкция для ИИ");
   }
 
   async function skipHandler() {
-    if (!(await confirmSheet("Не отвечать на это письмо?", "Не отвечать"))) return;
+    if (!(await confirmSheet("Закрыть без ответа?\nПисьмо уйдёт из Входящих, клиенту ничего не отправится. Если покупатель напишет снова — переписка вернётся.", "Закрыть"))) return;
     try {
       await api(`/api/ma/messages/${msgId}/skip`, {method: "POST"});
       render(mount, params);
     } catch (e) {
-      if (e.status === 409) { toast("Уже пропущено", { ms: 3000 }); render(mount, params); return; }  // повтор — не ошибка
+      if (e.status === 409) { toast("Уже закрыто", { ms: 3000 }); render(mount, params); return; }  // повтор — не ошибка
       toast(`Ошибка: ${e.message ?? String(e)}`, { level: "bad", ms: 5000 });
     }
   }
@@ -954,8 +960,9 @@ function renderThread(mount, params, data, opts = {}) {
     } else {
       const form = buildAutopilotForm({
         threadId: params.thread_id,
+        floor: dealNumbers(data).floor,
         onSubmitComplete: () => { closeSheet(); render(mount, params); },
-        onCancel: () => closeSheet(),
+        onCancel: () => requestCloseSheet(),
       });
       openSheet(form, "🚀 Автопилот");
     }
@@ -971,7 +978,7 @@ function renderThread(mount, params, data, opts = {}) {
       const form = buildComposeForm({
         threadId: params.thread_id, prefill: r,
         onSubmitComplete: res => { closeSheet(); render(mount, params, {sendResult: res ?? {}}); },
-        onCancel: () => closeSheet(),
+        onCancel: () => requestCloseSheet(),
       });
       openSheet(form, title);
     } catch (e) {
@@ -1000,10 +1007,10 @@ function renderThread(mount, params, data, opts = {}) {
       review ? null : { label: "🤖 Предложить ответ ИИ", onClick: () => suggestHandler(null) },
       { label: "✉️ Написать своими словами", onClick: composeHandler },
       canAct ? { label: "📝 Своя инструкция для ИИ", onClick: instructionHandler } : null,
-      { label: "✋ Жду ответа клиента", onClick: waitHandler },
+      { label: "✋ Жду клиента", onClick: waitHandler },
       { label: autopilotState?.active ? "🛑 Остановить автопилот" : "🚀 Автопилот…", onClick: autopilotHandler },
       { label: "💰 Продано…", onClick: soldHandler },
-      canAct ? { label: "🙅 Не отвечать", danger: true, onClick: skipHandler } : null,
+      canAct ? { label: "🙅 Закрыть без ответа", danger: true, onClick: skipHandler } : null,
     ], "Действия");
   }
 
@@ -1046,7 +1053,7 @@ function renderThread(mount, params, data, opts = {}) {
     const brief = review?.deal_brief;
     if (brief?.summary_ru) { const p = el(`<p class="as-p"></p>`); p.textContent = brief.summary_ru; deal.appendChild(p); }
     const acts = el(`<div class="as-acts"></div>`);
-    [["✋ Жду", waitHandler], ["💰 Продано", soldHandler]].forEach(([l, fn]) => {
+    [["✋ Жду клиента", waitHandler], ["💰 Продано…", soldHandler]].forEach(([l, fn]) => {
       const b = el(`<button class="btn" type="button"></button>`);
       b.textContent = l;
       b.addEventListener("click", fn);

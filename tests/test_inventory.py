@@ -1033,3 +1033,23 @@ def test_product_card_no_listings(inv):
     c = inv.product_card(p)
     assert c["qty"] == 5 and c["context"] is None and c["listings"] == []
     assert inv.product_card(99999) is None
+
+
+def test_monthly_report_berlin_month_and_unlinked_sales(inv):
+    """Месяц — календарный по Берлину; продажи из переписки без товара видны числом."""
+    import database as db
+    pid = inv.inv.create_product(title="Sitzbank", list_price_eur=1300.0)
+    inv.receive(pid, 2, 500.0, occurred_at="2026-09-05T00:00:00")
+    # 30.09 22:30 UTC = 01.10 00:30 по Берлину (летнее время) → это уже октябрь
+    inv.record_sale(product_id=pid, price_eur=1200.0, gmail_thread_id="a", occurred_at="2026-09-30T22:30:00")
+    assert inv.monthly_report(2026, 9)["sales"] == 0
+    assert inv.monthly_report(2026, 10)["sales"] == 1
+    # продажа из переписки, не списанная ни с одного товара
+    _msg(db, ad_id="77", title="Tisch", thread="u1", status="skipped_sold",
+         sold_price=150.0, sold_at="2026-10-12T10:00:00")
+    # а эта списана со склада (тред «a») — в «без товара» не попадает
+    _msg(db, ad_id="1", title="Sitzbank", thread="a", status="skipped_sold",
+         sold_price=1200.0, sold_at="2026-09-30T22:30:00")
+    octo = inv.monthly_report(2026, 10)
+    assert octo["unlinked_sales"] == 1 and octo["unlinked_sales_eur"] == 150.0
+    assert inv.monthly_report(2026, 11)["unlinked_sales"] == 0

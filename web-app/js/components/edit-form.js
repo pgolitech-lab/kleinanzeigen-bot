@@ -37,6 +37,8 @@ const FIELD_CONFIG = {
     placeholder: "Скажи что доставим в субботу...",
     valueFrom: () => "",
     bodyKey: "text",
+    saveLabel: "✍️ Переписать ответ",
+    busyLabel: "⏳ ИИ переписывает…",
   },
 };
 
@@ -57,12 +59,15 @@ export function buildEditForm({msgId, field, review, onSubmitComplete, onCancel,
     </div>
   `);
   form.querySelector(".form-label").textContent = cfg.label;
+  const saveLabel = cfg.saveLabel ?? "💾 Сохранить";
+  form.querySelector(".save-btn").textContent = saveLabel;
 
   const wrap = form.querySelector(".input-wrap");
   let input;
   if (cfg.inputType === "textarea") {
     input = el(`<textarea class="form-control" rows="6"></textarea>`);
     input.value = cfg.valueFrom(review) || "";
+    input.placeholder = cfg.placeholder;
   } else {
     input = el(`<input class="form-control" type="number" step="10" min="0" />`);
     input.placeholder = cfg.placeholder;
@@ -88,6 +93,7 @@ export function buildEditForm({msgId, field, review, onSubmitComplete, onCancel,
     }
     form.querySelector(".save-btn").disabled = true;
     form.querySelector(".cancel-btn").disabled = true;
+    if (cfg.busyLabel) form.querySelector(".save-btn").textContent = cfg.busyLabel;
     try {
       const res = await api(`/api/ma/messages/${msgId}${cfg.path}`, {
         method: "POST",
@@ -98,6 +104,7 @@ export function buildEditForm({msgId, field, review, onSubmitComplete, onCancel,
       errEl.textContent = e.message ?? String(e);
       errEl.classList.remove("d-none");
       form.querySelector(".save-btn").disabled = false;
+      form.querySelector(".save-btn").textContent = saveLabel;
       form.querySelector(".cancel-btn").disabled = false;
     }
   });

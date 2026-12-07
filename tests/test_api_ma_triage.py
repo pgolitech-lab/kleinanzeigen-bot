@@ -27,7 +27,8 @@ def _row(**over):
 
 @pytest.fixture
 def client():
-    with patch("modules.tg_init_data.config") as mc, patch("web.api_ma.db") as mdb:
+    with patch("web.api_ma.config.send_mode", return_value="disabled"), \
+         patch("modules.tg_init_data.config") as mc, patch("web.api_ma.db") as mdb:
         mc.telegram_bot_token.return_value = TEST_BOT_TOKEN
         mc.telegram_authorized_ids.return_value = {"999"}
         mdb.norm_name.side_effect = lambda n: (n or "").lower() or None

@@ -3,6 +3,7 @@
 
 import sqlite3
 from datetime import datetime, timedelta
+from modules.clock import utcnow
 from typing import Any, Optional
 
 from database import DB_PATH, get_conn, transaction
@@ -20,7 +21,7 @@ def add_scout_query(
     notes: Optional[str] = None,
 ) -> int:
     """Создать поисковый запрос разведки. Возвращает id."""
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO scout_queries "
@@ -56,7 +57,7 @@ def update_scout_query(query_id: int, **fields: Any) -> None:
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return
-    fields["updated_at"] = datetime.utcnow().isoformat()
+    fields["updated_at"] = utcnow().isoformat()
     cols = ", ".join(f"{k} = ?" for k in fields)
     with get_conn() as conn:
         conn.execute(f"UPDATE scout_queries SET {cols} WHERE id = ?",
@@ -117,13 +118,13 @@ def upsert_scout_listing(listing: dict[str, Any]) -> bool:
     first_seen_at ставится при первом появлении, last_seen_at обновляется всегда.
     """
     with get_conn() as conn:
-        return _upsert_scout_row(conn, listing, datetime.utcnow().isoformat())
+        return _upsert_scout_row(conn, listing, utcnow().isoformat())
 
 
 def upsert_scout_listings(listings: list[dict[str, Any]]) -> list[bool]:
     """Пачка UPSERT-ов в одной транзакции. Возвращает is_new для каждой строки
     (в том же порядке). Строки без ad_id → False."""
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     out: list[bool] = []
     seen: set[str] = set()
     with transaction() as conn:
@@ -152,7 +153,7 @@ def deactivate_stale_scout_listings(kind: str, before_iso: str) -> int:
         cur = conn.execute(
             f"UPDATE scout_listings SET active = 0, deactivated_at = ? "
             f"WHERE {_EFF_KIND} = ? AND active = 1 AND last_seen_at < ?",
-            (datetime.utcnow().isoformat(), kind, before_iso),
+            (utcnow().isoformat(), kind, before_iso),
         )
         return cur.rowcount
 
@@ -342,18 +343,8 @@ def set_scout_verified_kind(ad_id: str, verified_kind: str) -> None:
     with get_conn() as conn:
         conn.execute(
             "UPDATE scout_listings SET verified_kind = ?, verified_at = ? WHERE ad_id = ?",
-            (verified_kind, datetime.utcnow().isoformat(), ad_id),
+            (verified_kind, utcnow().isoformat(), ad_id),
         )
-
-
-def reset_scout_verification() -> int:
-    """Сбросить verified_kind у всех (для перепроверки). Возвращает кол-во строк."""
-    with get_conn() as conn:
-        cur = conn.execute(
-            "UPDATE scout_listings SET verified_kind = NULL, verified_at = NULL "
-            "WHERE verified_kind IS NOT NULL"
-        )
-        return cur.rowcount
 
 
 # --- MARKET SCOUT: операторские корректировки (+ обучение Haiku) ---
@@ -393,7 +384,7 @@ def apply_scout_correction(
             "(ad_id, title, description, was_kind, correct_kind, note, created_by, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (ad_id, row["title"], row["description"], was_kind, correct_kind,
-             note, created_by, datetime.utcnow().isoformat()),
+             note, created_by, utcnow().isoformat()),
         )
         if correct_kind == "remove":
             conn.execute(
@@ -402,7 +393,7 @@ def apply_scout_correction(
         else:
             conn.execute(
                 "UPDATE scout_listings SET verified_kind = ?, verified_at = ? WHERE ad_id = ?",
-                (correct_kind, datetime.utcnow().isoformat(), ad_id))
+                (correct_kind, utcnow().isoformat(), ad_id))
             action = f"reclassified→{correct_kind}"
     return {"ok": True, "action": action, "ad_id": ad_id, "was_kind": was_kind}
 
@@ -414,16 +405,3 @@ def recent_scout_corrections(limit: int = 30) -> list[sqlite3.Row]:
             "SELECT title, description, was_kind, correct_kind FROM scout_corrections "
             "ORDER BY id DESC LIMIT ?", (limit,),
         ).fetchall()
-
-
-def list_scout_corrections(limit: int = 100) -> list[sqlite3.Row]:
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT * FROM scout_corrections ORDER BY id DESC LIMIT ?", (limit,),
-        ).fetchall()
-
-
-if __name__ == "__main__":
-    # Ручная инициализация: python database.py
-    init_db()
-    print(f"БД инициализирована: {DB_PATH}")

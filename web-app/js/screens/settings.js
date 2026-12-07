@@ -1,9 +1,10 @@
-// ⚙️ Настройки (v3): группы с русскими подписями, одна кнопка «Сохранить»
-// для изменённых полей (POST /settings по ключу). Режим отправки «production»
+// ⚙️ Настройки (v3): группы с русскими подписями. Тумблеры сохраняются сразу
+// (пауза приёма писем — с подтверждением); поля и режим отправки — кнопкой
+// «Сохранить» (POST /settings по ключу), уход с несохранённым — с вопросом. Режим отправки «production»
 // — с явным подтверждением (письма пойдут реальным покупателям).
 // Секреты (токен бота) сервер отдаёт маской; пустое поле — не менять.
 import { api } from "../api.js";
-import { el, setLoading, setError } from "../utils.js";
+import { el, setLoading, setError, leaveGuard, setSendMode } from "../utils.js";
 import { confirmSheet } from "../components/sheet.js";
 import { toast } from "../components/kit.js";
 
@@ -37,7 +38,6 @@ const GROUPS = [
     ["gmail_from_filter", "Фильтр отправителя", "text"],
     ["telegram_authorized", "Кому можно открывать MA (ID через запятую)", "text"],
     ["claude_model", "Модель ИИ для черновиков", "text"],
-    ["chat_font_em", "Размер шрифта чата в веб-морде, em", "text"],
     ["telegram_bot_token", "Токен бота", "secret"],
   ]],
 ];
@@ -96,7 +96,26 @@ export async function render(mount) {
         t.querySelector(".tgl-l").textContent = label;
         const cb = t.querySelector("input");
         cb.checked = inv ? raw !== "1" : raw === "1";
-        cb.addEventListener("change", () => set(key, (inv ? !cb.checked : cb.checked) ? "1" : "0"));
+        // Тумблер действует сразу: «включил и ушёл» больше не теряется
+        cb.addEventListener("change", async () => {
+          const on = cb.checked, value = (inv ? !on : on) ? "1" : "0";
+          if (key === "polling_paused" && !on &&
+              !(await confirmSheet("Остановить приём писем?\nНовые письма покупателей не будут появляться во Входящих, пока не включите снова.", "Остановить"))) {
+            cb.checked = true;
+            return;
+          }
+          cb.disabled = true;
+          try {
+            await api("/api/ma/settings", { method: "POST", body: { key, value } });
+            initial[key] = current[key] = value;
+            toast(key === "polling_paused"
+              ? (on ? "✅ Приём писем включён" : "⏸ Приём писем остановлен")
+              : (on ? "✅ Напоминания включены" : "Напоминания выключены"));
+          } catch (e) {
+            cb.checked = !on;
+            toast(`Не сохранилось: ${e.message ?? e}`, { level: "bad", ms: 6000 });
+          } finally { cb.disabled = false; }
+        });
         sec.appendChild(t);
         return;
       }
@@ -134,6 +153,7 @@ export async function render(mount) {
       try {
         await api("/api/ma/settings", { method: "POST", body: { key: k, value: current[k] } });
         initial[k] = current[k];
+        if (k === "send_mode") setSendMode(current[k]);
         ok++;
       } catch (e) {
         failed.push(`«${k}»: ${e.message ?? e}`);
@@ -145,4 +165,6 @@ export async function render(mount) {
   });
   sync();
   mount.replaceChildren(root);
+  leaveGuard.fn = () => (mount.isConnected && changed().length
+    ? `Уйти без сохранения? Изменено настроек: ${changed().length} — они не применятся.` : null);
 }
