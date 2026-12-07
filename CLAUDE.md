@@ -12,7 +12,6 @@ WSL2 — dev-зеркало, sshfs смонтирован → правки си�
 - Python 3.11+
 - FastAPI + Jinja2 (порт 8080)
 - SQLite + WAL
-- Google Drive API (бекап SQLite)
 - IMAP/SMTP Gmail (App Password)
 - LLM: подписка Claude через Claude Code CLI (`modules/llm.py`, Anthropic API не используется, `cost_usd`=0): Sonnet — драфты/бриф, Haiku — classifier, auto-ack, переводы, lang-check
 - python-telegram-bot 20+ (только исходящие — urllib напрямую, PTB не используется)
@@ -26,11 +25,11 @@ WSL2 — dev-зеркало, sshfs смонтирован → правки си�
 - **Lock:** общий `modules/operator_lock.py` (msg_id → actor, auto-expire 5 мин) — используют и бот wrappers (`_acquire_lock`/`_release_lock`/`_check_lock`), и MA endpoints
 - **API surface:** `web/api_ma.py` — 20+ endpoint'ов под `/api/ma/*`: pipeline, threads, messages (review payload + lock), send/skip/sold/regenerate/edit-ru/edit-de/instruction, translate-draft, lang-check, compose, autopilot start/stop/preview, suggest-reply, thread wait, settings GET/POST
 - **Дизайн v3 (2026-10-20, гибрид «премиум-мессенджер» + «Разбор» + термометр/чипы цены):** тема из Telegram themeParams (`--tg-theme-*`, `html[data-theme]` по `tg.colorScheme`, `js/theme.js`); оболочка `#shell` по `--tg-viewport-height`, таб-бар в потоке и прячется при клавиатуре; раскладки `html[data-layout]` = phone / flex (Flip Flex Window) / split2 ≥760 / split3 ≥900 (`js/layout.js`): на Fold список слева, тред/клиент/товар справа, на split3 у треда — колонка сделки; при складывании панели переставляются без перерисовки. Концепции и скриншоты «до/после» — `docs/optimization/ui/`.
-- **Таб-бар:** Входящие (полоса-итог, термометр торга, свайп «Жду/Продано», выбор нескольких; кнопка «Разбор») · Клиенты · Продажи (+ Найденные продажи) · Склад (товары с объявлениями, приход строкой, «тот же товар?», отчёт за месяц) · Ещё (Обзор, Рынок, Аккаунты, Настройки). Во Flex Window вкладка Входящие = «Разбор» (одна карточка, «Позже/Отправить»).
+- **Таб-бар (4 вкладки, с 2026-12):** Входящие (полоса-итог, термометр торга, свайп «Жду/Продано», выбор нескольких; кнопка «Разбор») · Сделки (сегменты Клиенты | Продажи | Найденные) · Склад (сегменты Товары | Рынок | Отчёт; приход строкой, «тот же товар?») · Ещё (Обзор, Аккаунты, Настройки). Сегменты — `screens/hubs.js`: полоса `.segbar` + вложенный экран; у каждого сегмента свой старый адрес (`#/clients`, `#/sales`, `#/detected`, `#/stock`, `#/scout`, `#/stock/month`), поэтому deep-link'и бота и закладки работают; `#/deals` = Клиенты. Во Flex Window вкладка Входящие = «Разбор» (одна карточка, «Позже/Отправить»).
 - **Тред:** открытие одним `POST /threads/{id}/open` (тред + черновик + лок); полоса сделки; двуязычные пузыри (RU крупно, тап — оригинал); черновик у дока «Клиенту · DE / По-русски» + чипы цены/тона (`/price`, `/regenerate`) с кэшем; «💰 Продано» в любом треде (`/threads/{id}/sold`, цена из `/threads/{id}/sale-price`).
 - **Отправка (3 тапа):** «Отправить» → финальный лист (ровно то, что уйдёт) → «✅». Языковой guard: кириллическая эвристика `wrongLangForClient` + `/lang-check` (таймаут LLM 120 с); несовпадение ИЛИ недоступная ИИ-проверка → отправка только по галочке «Разрешаю…» (`force:true`), «🌐 Перевести» прямо в листе; серверный 409 — последняя линия. В «Разборе» без проверки не отправляется (только через переписку), текст перечитывается перед `/send`. ИНВАРИАНТ: клиенту не уходит текст не на его языке без явного разрешения оператора. Итог — по ответу сервера (`utils.sendOutcome`: отправлено / режим выключен / тестовый адрес / уже было).
 - **Роутер:** каждому переходу — свежий контейнер; экран после каждого `await` проверяет `mount.isConnected` (запоздавший ответ не рисует чужой экран, таймеры/локи не текут). «Назад» (шапка и нативная Telegram BackButton) сначала закрывает лист; лист с набранным текстом спрашивает подтверждение.
-- **Frontend (web-app/js):** `screens/` (pipeline, thread, triage, clients, client, sales, detected, stock, accounts, dashboard, scout, settings, more, review) + `components/` (kit — иконки/аватар/флаги/бейдж языка/тост, thread-row, thermo, sold-sheet, sheet, backbar, tabbar, edit/compose/autopilot-form). Vanilla ESM, Bootstrap НЕ подключён (свой `css/app.css` + слой совместимости). NO build step. Деплой = merge в main → Pages ~60 с.
+- **Frontend (web-app/js):** `screens/` (pipeline, hubs, thread, triage, clients, client, sales, detected, stock, accounts, dashboard, scout, settings, more, review) + `components/` (kit — иконки/аватар/флаги/бейдж языка/тост, thread-row, thermo, sold-sheet, sheet, backbar, tabbar, edit/compose/autopilot-form). Vanilla ESM, Bootstrap НЕ подключён (свой `css/app.css` + слой совместимости). NO build step. Деплой = merge в main → Pages ~60 с.
 - **Cache-bust:** импорты в .js — БЕЗ `?v=`; версии (хэш содержимого, «цифры-цифры») в import map `index.html` генерирует `scripts/bump_cache.sh` (`--check` — проверка). После любой правки `web-app/` — запустить и закоммитить `index.html`.
 - **Проверка вёрстки:** `docs/optimization/ui/shoot_app.py <web-app> <out> [--screens a,b] [--theme light]` — скриншоты на матрице Fold/Flip с моками из `qa_ma.py` (не-GET — фейк 200).
 - **Тесты:** ~760 тестов (pytest) в `tests/test_*.py`
@@ -70,7 +69,6 @@ WSL2 — dev-зеркало, sshfs смонтирован → правки си�
   - `GERMAN_CLOSING_RULE` — каждое исходящее на немецком ОБЯЗАНО заканчиваться MfG/Viele Grüße
 - `modules/ad_brief.py` — генератор брифа объявления (Sonnet с json_schema, кэшируется в `ad_briefs` по `ad_id`)
 - `modules/telegram_bot.py` — ТОЛЬКО исходящие уведомления (нотификатор на urllib, без polling/PTB). Вся работа оператора — в MA/веб. См. раздел «Telegram-бот».
-- `modules/backup.py` — Google Drive backup через service account
 - `web/app.py` — FastAPI: CORS + `/api/ma/*` (web/api_ma.py) + `/health` (poll_age_sec, polling_paused, очередь почты, polluted_incoming). Служебное только с 127.0.0.1 и не через туннель: `/api/logs`, `/api/status`, `POST /debug/run-job/{job_id}` (ставит джоб в APScheduler). Старая Jinja-морда и `web/templates/` удалены 2026-10-20 — UI оператора только Mini App
 - `docs/superpowers/specs/` — design-спеки фич (`auto-ack-design.md`, `tg-rework-design.md`)
 
@@ -114,9 +112,8 @@ WSL2 — dev-зеркало, sshfs смонтирован → правки си�
 > Сохранены: `_http_post`/`_http_post_single`, `notify()`, `set_menu_button()`, нотификаторы
 > (`send_for_review` [умный текст: новое обращение / клиент ответил], `send_autopilot_*`,
 > `send_reminder_offer`), и лок/thread-busy обёртки (`_acquire/_release/_check_lock`,
-> `thread_is_busy/mark/clear`) — concurrency для MA. `refresh_pipeline_for_active_chats`,
-> `broadcast_after_external_action`, `broadcast_thread_state` — **no-op заглушки** (call-site'ы
-> в scheduler/api_ma не трогали). MA-дашборд: экран `dashboard.js` + `GET /api/ma/dashboard`.
+> `thread_is_busy/mark/clear`) — concurrency для MA. Заглушки `refresh_pipeline_for_active_chats` /
+> `broadcast_*` удалены. MA-дашборд: экран `dashboard.js` + `GET /api/ma/dashboard`.
 > **Весь раздел ниже описывает СТАРЫЙ интерактивный бот — историческая справка, не актуально.**
 
 
@@ -247,10 +244,10 @@ Command-menu в Telegram очищено (`setMyCommands([])`) — нет авт�
 - `send_mode` (`disabled`/`redirect`/`production`), `debug_email`
 - `reminders_enabled`, `reminder_after_days` (**float**: 1=сутки, 0.5=12ч, 0.04≈1ч — для теста)
 - `polling_paused`, `last_daily_summary_date`
-- `google_drive_credentials_json`, `google_drive_folder_id`, `backup_interval_hours`
+- `google_drive_credentials_json`, `google_drive_folder_id` (ключи остались в БД, модуль бэкапа `modules/backup.py` удалён 2026-12 — не использовался)
 - `max_discount_percent`, `web_port`, `web_host`
 - **API balance estimator**: `api_balance_snapshot_usd` (snapshot $ от console.anthropic.com), `api_balance_snapshot_at` (ISO datetime сверки). Остаток = snapshot − SUM(cost_usd) с created_at>snapshot_at. Burn-rate из last-7d-spend, days_remaining = remaining/burn_per_day. Дашборд: цветная stat-карточка (🟢 ≥ $10, 🟡 < $10, 🔴 < $2, клик → /settings).
-- **Стиль чат-пузырей в веб-морде** (см. /settings → «💬 Стиль чата»): `chat_font_em`, `chat_padding_v_rem`, `chat_padding_h_rem`, `chat_max_width_pct`, `chat_radius_rem`, `chat_row_gap_rem`, `chat_meta_font_em`, `chat_secondary_font_em`. (Jinja-морда удалена 2026-10-20 — ключи остались, не используются.)
+- Ключи стиля чат-пузырей `chat_*` удалены из `config.DEFAULTS` и whitelist MA 2026-12 (Jinja-морды нет с 2026-10-20).
 
 ## Правила
 - Комментарии в коде на русском
