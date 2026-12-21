@@ -117,7 +117,7 @@ async function refreshDetected(data, mount) {
 // ---------- фильтры ----------
 
 function toolbar(data, mount, counts) {
-  const bar = el(`<div class="tbar"><div class="fchips"></div><div class="tbar-r"></div></div>`);
+  const bar = el(`<div class="tbar"><div class="fchips im-chips"></div><div class="tbar-r"></div></div>`);
   const chips = bar.querySelector(".fchips");
   [["all", "Все", counts.all], ["red", "Ждут ответа", counts.red], ["green", "Жду клиента", counts.green], ["ap", "Авто", counts.ap]]
     .forEach(([k, label, n]) => {
@@ -130,20 +130,33 @@ function toolbar(data, mount, counts) {
       c.addEventListener("click", () => { state.status = k; renderWith(mount, data); });
       chips.appendChild(c);
     });
-  // аккаунт — один чип со списком (вместо второго ряда фильтров)
+  // чипы — одна строка с прокруткой; выбранный чип после перерисовки остаётся на виду
+  // (только scrollLeft самого ряда: scrollIntoView дёрнул бы и вертикальную прокрутку списка)
+  requestAnimationFrame(() => {
+    const on = chips.querySelector(".fchip.on");
+    if (!on) return;
+    const over = on.offsetLeft + on.offsetWidth + 24 - chips.clientWidth;
+    chips.scrollLeft = over > 0 ? over : 0;
+  });
+  const right = bar.querySelector(".tbar-r");
+  // аккаунт — кнопка-иконка со списком; точка на иконке = фильтр включён
   const accs = data.accounts ?? [];
   if (accs.length > 1) {
     const cur = accs.find(a => String(a.id) === String(state.account));
-    const ac = el(`<button class="fchip acc-chip"><span></span> ▾</button>`);
-    ac.querySelector("span").textContent = cur ? cur.name : "Все аккаунты";
+    const ac = el(`<button class="ibtn acc-btn"></button>`);
+    ac.appendChild(icon("acct"));
+    ac.setAttribute("aria-label", cur ? `Аккаунт: ${cur.name}` : "Аккаунт: все");
+    ac.title = cur ? cur.name : "Все аккаунты";
     ac.classList.toggle("on", !!cur);
     ac.addEventListener("click", () => menuSheet([
-      { label: "Все аккаунты", onClick: () => { state.account = ""; renderWith(mount, data); } },
-      ...accs.map(a => ({ label: a.name, onClick: () => { state.account = a.id; renderWith(mount, data); } })),
+      { label: (cur ? "" : "✓ ") + "Все аккаунты", onClick: () => { state.account = ""; renderWith(mount, data); } },
+      ...accs.map(a => ({
+        label: (cur && String(a.id) === String(cur.id) ? "✓ " : "") + a.name,
+        onClick: () => { state.account = a.id; renderWith(mount, data); },
+      })),
     ], "Аккаунт"));
-    chips.appendChild(ac);
+    right.appendChild(ac);
   }
-  const right = bar.querySelector(".tbar-r");
   const triBtn = el(`<a class="ibtn tri-btn" href="#/triage" aria-label="Разбор по одной карточке"></a>`);
   triBtn.appendChild(icon("cards"));
   right.appendChild(triBtn);

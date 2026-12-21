@@ -1547,6 +1547,19 @@ body.kb .btn-send small { display: none; }
 /* чипы Входящих не обрезаются, а переносятся; никакого вылета за 100% ширины */
 .fchips { flex-wrap: wrap; overflow-x: visible; }
 .tbar { align-items: flex-start; }
+/* Входящие: чипы в одну строку с прокруткой (список важнее полного ряда подписей); правый край тает — видно, что есть ещё */
+.fchips.im-chips {
+  flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding-right: 18px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+}
+.tbar:has(.im-chips) { align-items: center; }
+.ibtn.acc-btn { position: relative; }
+.ibtn.acc-btn.on { color: var(--link); }
+.ibtn.acc-btn.on::after {
+  content: ""; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--link); box-shadow: 0 0 0 2px var(--bg);
+}
 .tlist, .inbox, .pane { max-width: 100%; box-sizing: border-box; }
 .tlist { overflow-x: clip; }
 :root[data-layout="flex"] .pane :is(button, a, .btn, .fchip, .prow, .crow, .mv, .st-k) { max-width: 100%; }
