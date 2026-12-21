@@ -6,6 +6,7 @@ LLM-вызов идёт десятки секунд; если за это вре
 from datetime import datetime
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -15,14 +16,14 @@ def tmp_db(tmp_path, monkeypatch):
     db_mod.init_db()
     with db_mod.get_conn() as c:
         c.execute("INSERT INTO accounts (id, name, gmail_email, gmail_app_password, is_active, created_at) "
-                  "VALUES (1,'a','a@x','p',1,?)", (datetime.utcnow().isoformat(),))
+                  "VALUES (1,'a','a@x','p',1,?)", (utcnow().isoformat(),))
     return db_mod
 
 
 def _msg(db, status, **extra):
     with db.get_conn() as c:
         cur = c.execute("INSERT INTO messages (account_id, direction, status, gmail_thread_id, de_answer, created_at) "
-                        "VALUES (1,'in',?,?,?,?)", (status, "t1", "Hallo alt", datetime.utcnow().isoformat()))
+                        "VALUES (1,'in',?,?,?,?)", (status, "t1", "Hallo alt", utcnow().isoformat()))
         mid = cur.lastrowid
     if extra:
         db.update_message(mid, **extra)

@@ -7,7 +7,7 @@ existing scheduler.* helpers — никакой бизнес-логики.
 """
 from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor, wait as _futures_wait
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from modules.clock import utcnow
 from pathlib import Path
 from typing import Any
@@ -1096,7 +1096,7 @@ def _enqueue_send(msg_id: int, actor: str, delay_sec: int) -> "dict[str, Any]":
         raise HTTPException(500, "Не удалось поставить письмо в очередь — ничего не отправлено, попробуйте ещё раз")
     logger.info("отложенная отправка msg=%s через %d с (%s)", msg_id, delay_sec, actor)
     return {"ok": True, "queued": True, "job_id": msg_id, "status": SEND_QUEUED,
-            "send_at": datetime.utcfromtimestamp(due).isoformat(timespec="seconds")}
+            "send_at": datetime.fromtimestamp(due, timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")}
 
 
 def _return_to_draft(msg_id: int, prev: str) -> bool:

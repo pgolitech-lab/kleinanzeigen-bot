@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -23,14 +24,14 @@ def _ensure_account(db):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'test', 't@x', 'p', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
 
 
 def _insert_answered_incoming(db, thread_id):
     """One in-row that already has our sent reply, sent 2 days ago (last event=out)."""
-    created = (datetime.utcnow() - timedelta(days=3)).isoformat()
-    sent = (datetime.utcnow() - timedelta(days=2)).isoformat()
+    created = (utcnow() - timedelta(days=3)).isoformat()
+    sent = (utcnow() - timedelta(days=2)).isoformat()
     with db.get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO messages (account_id, direction, status, gmail_thread_id, "
@@ -47,7 +48,7 @@ def _activate_autopilot(db, thread_id):
         conn.execute(
             "INSERT INTO thread_autopilot (gmail_thread_id, active, floor_price_eur, "
             "notify_mode, messages_sent, started_at) VALUES (?, 1, 1000, 'silent', 0, ?)",
-            (thread_id, datetime.utcnow().isoformat()),
+            (thread_id, utcnow().isoformat()),
         )
 
 

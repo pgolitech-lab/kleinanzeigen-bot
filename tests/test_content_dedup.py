@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -23,13 +24,13 @@ def _ensure_account(db):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'test', 't@x', 'p', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
 
 
 def _in(db, thread_id, email, body, created=None):
     _ensure_account(db)
-    created = created or datetime.utcnow().isoformat()
+    created = created or utcnow().isoformat()
     with db.get_conn() as conn:
         conn.execute(
             "INSERT INTO messages (account_id, direction, status, gmail_thread_id, "
@@ -58,7 +59,7 @@ def test_other_thread_not_duplicate(tmp_db):
 
 
 def test_outside_window_not_duplicate(tmp_db):
-    old = (datetime.utcnow() - timedelta(hours=48)).isoformat()
+    old = (utcnow() - timedelta(hours=48)).isoformat()
     _in(tmp_db, "t1", "buyer@relay.de", "Hallo?", created=old)
     assert tmp_db.has_recent_identical_incoming(
         "t1", "buyer@relay.de", "Hallo?", within_hours=12

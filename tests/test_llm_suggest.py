@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from modules import claude, claude_utils, drafts
+from modules.clock import utcnow
 
 
 def _resp(data):
@@ -37,7 +38,7 @@ def env(tmp_path, monkeypatch):
     db.init_db()
     with db.get_conn() as conn:
         conn.execute("INSERT INTO accounts (id, name, gmail_email, gmail_app_password, is_active, created_at) "
-                     "VALUES (1, 'a', 'a@x', 'p', 1, ?)", (datetime.utcnow().isoformat(),))
+                     "VALUES (1, 'a', 'a@x', 'p', 1, ?)", (utcnow().isoformat(),))
     _Fake.calls = []
     with patch.object(claude_utils.llm, "Client", _Fake), \
          patch.object(claude, "smart_model", return_value="claude-sonnet-4-6"), \

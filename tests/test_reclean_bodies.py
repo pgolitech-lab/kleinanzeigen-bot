@@ -5,6 +5,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
+from modules.clock import utcnow
 
 
 RELAY = (
@@ -25,7 +26,7 @@ def tmp_db(tmp_path, monkeypatch):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'test', 't@x', 'p', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
     return db_mod
 

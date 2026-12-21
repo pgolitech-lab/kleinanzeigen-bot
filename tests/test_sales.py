@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -20,7 +21,7 @@ def _seed_account(db, account_id=1, name="acc-1"):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
-            (account_id, name, f"{name}@x", "p", datetime.utcnow().isoformat()),
+            (account_id, name, f"{name}@x", "p", utcnow().isoformat()),
         )
 
 
@@ -31,7 +32,7 @@ def _seed_sold(db, *, thread, ad_id, ad_title, ad_price, price, sold_at, account
             "ad_id, ad_title, ad_price, sold_price_eur, sold_at, created_at) "
             "VALUES (?, 'in', 'skipped_sold', ?, ?, ?, ?, ?, ?, ?)",
             (account_id, thread, ad_id, ad_title, ad_price, price, sold_at,
-             datetime.utcnow().isoformat()),
+             utcnow().isoformat()),
         )
         return cur.lastrowid
 
@@ -43,7 +44,7 @@ def test_list_sales_empty(tmp_db):
 def test_list_sales_one_row_per_thread(tmp_db):
     _seed_account(tmp_db)
     # Same thread, two rows — но обе с разными priceами
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     _seed_sold(tmp_db, thread="t-1", ad_id="a-1", ad_title="Foo",
                ad_price="500", price=400, sold_at=now)
     _seed_sold(tmp_db, thread="t-1", ad_id="a-1", ad_title="Foo",
@@ -55,14 +56,14 @@ def test_list_sales_one_row_per_thread(tmp_db):
 
 def test_list_sales_filters_period(tmp_db):
     _seed_account(tmp_db)
-    long_ago = (datetime.utcnow() - timedelta(days=365)).isoformat()
-    yesterday = (datetime.utcnow() - timedelta(days=1)).isoformat()
+    long_ago = (utcnow() - timedelta(days=365)).isoformat()
+    yesterday = (utcnow() - timedelta(days=1)).isoformat()
     _seed_sold(tmp_db, thread="old", ad_id="a", ad_title="Old", ad_price="100",
                price=80, sold_at=long_ago)
     _seed_sold(tmp_db, thread="new", ad_id="b", ad_title="New", ad_price="200",
                price=150, sold_at=yesterday)
 
-    week_start = (datetime.utcnow() - timedelta(days=7)).isoformat()
+    week_start = (utcnow() - timedelta(days=7)).isoformat()
     out = tmp_db.list_sales(period_from=week_start)
     threads = [s["thread_id"] for s in out]
     assert threads == ["new"]
@@ -71,7 +72,7 @@ def test_list_sales_filters_period(tmp_db):
 def test_list_sales_filter_account_and_query(tmp_db):
     _seed_account(tmp_db, 1, "acc-A")
     _seed_account(tmp_db, 2, "acc-B")
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     _seed_sold(tmp_db, thread="a1", ad_id="x", ad_title="Sofa rot", ad_price="100",
                price=80, sold_at=now, account_id=1)
     _seed_sold(tmp_db, thread="a2", ad_id="y", ad_title="Tisch", ad_price="200",
@@ -86,7 +87,7 @@ def test_list_sales_filter_account_and_query(tmp_db):
 
 def test_list_sales_returns_account_name(tmp_db):
     _seed_account(tmp_db, 1, "Magic Account")
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     _seed_sold(tmp_db, thread="t", ad_id="a", ad_title="X", ad_price="10",
                price=5, sold_at=now)
     out = tmp_db.list_sales()

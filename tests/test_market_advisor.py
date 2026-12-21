@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -18,7 +19,7 @@ def env(tmp_path, monkeypatch):
     db_mod.init_db()
     from modules import db_market, market_advisor as ma
     db_market._schema_ready.clear()
-    now = datetime.utcnow()
+    now = utcnow()
     with db_mod.get_conn() as conn:
         conn.execute("INSERT INTO accounts (id, name, gmail_email, gmail_app_password, created_at) "
                      "VALUES (1, 'Acc1', 'a@x', 'p', ?), (2, 'Acc2', 'b@x', 'p', ?)",
@@ -359,11 +360,11 @@ def test_scout_scrape_query_records_positions(env, monkeypatch):
     rows = scout.scrape_query(None, q, stats=stats)
     assert stats["pages"] == 2 and len(rows) == 25
     assert rows[0]["is_top"] == 1 and rows[1]["is_top"] is None and rows[20]["page"] == 2 and rows[20]["pos"] == 21
-    scout._record_market(q, rows, stats["pages"], None, datetime.utcnow().isoformat())
+    scout._record_market(q, rows, stats["pages"], None, utcnow().isoformat())
     run = dbm.runs_since("2000-01-01")[0]
     assert run["source"] == "scout" and run["cards"] == 25
     # машины не пишем
-    scout._record_market({**q, "kind": "car"}, rows, 2, None, datetime.utcnow().isoformat())
+    scout._record_market({**q, "kind": "car"}, rows, 2, None, utcnow().isoformat())
     assert len(dbm.runs_since("2000-01-01")) == 1
 
 
@@ -421,7 +422,7 @@ def test_missing_needs_full_run_and_stale(env):
     dbm.record_scrape(source="scout", keywords="sitzbank traveller", category="c223", query_ref=1,
                       rows=rows, pages=1)
     assert ma.rank_report(ad_id="9000000001")["items"][0]["status"] == "no_data"  # 1 стр. ≠ «нет»
-    later = datetime.utcnow() + timedelta(days=3)
+    later = utcnow() + timedelta(days=3)
     assert ma.rank_report(ad_id="9000000001", now=later)["items"][0]["status"] == "stale"
 
 
@@ -790,7 +791,7 @@ def test_seat_refresh_skips_fresh_and_runs_one_at_a_time(env, monkeypatch):
 def test_search_row_state_live_stale_gone():
     from datetime import datetime, timedelta
     import modules.market_advisor as ma
-    now = datetime.utcnow()
+    now = utcnow()
     iso = lambda d: (now - timedelta(days=d)).isoformat()
     fresh = ma._search_row({"ad_id": "1", "active": 1, "last_seen_at": iso(1)}, False, now, "db")
     old = ma._search_row({"ad_id": "2", "active": 1, "last_seen_at": iso(10)}, False, now, "db")

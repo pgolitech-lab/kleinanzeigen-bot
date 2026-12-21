@@ -12,6 +12,7 @@ import threading
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 # --- Эталон: SQL до оптимизации (commit 30fb4f4) ---------------------------------
@@ -318,10 +319,10 @@ def test_pipeline_threads_autopilot_columns(tmp_db):
 @pytest.mark.parametrize("after_days", [0.0001, 1, 10, 40])
 def test_reminder_candidates_match_legacy(tmp_db, seed, after_days):
     _populate(tmp_db, seed)
-    cutoff = (datetime.utcnow() - timedelta(days=after_days)).isoformat()
+    cutoff = (utcnow() - timedelta(days=after_days)).isoformat()
     with tmp_db.get_conn() as conn:
         legacy = conn.execute(_LEGACY_FIND_REMINDER_CANDIDATES,
-                              (cutoff, datetime.utcnow().isoformat())).fetchall()
+                              (cutoff, utcnow().isoformat())).fetchall()
     assert _rows(tmp_db.find_reminder_candidates(after_days)) == _rows(legacy)
 
 
@@ -397,7 +398,7 @@ def test_mark_thread_sold_rolls_back_on_failure(tmp_db, monkeypatch):
         conn.execute(
             "INSERT INTO messages (account_id, direction, status, gmail_thread_id, ad_id, "
             "created_at) VALUES (1, 'in', 'pending', 'ts', 'ad1', ?)",
-            (datetime.utcnow().isoformat(),))
+            (utcnow().isoformat(),))
         msg_id = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
 
     import modules.db_sales as sales
@@ -421,7 +422,7 @@ def test_mark_thread_sold_commits_all(tmp_db):
         conn.execute(
             "INSERT INTO messages (account_id, direction, status, gmail_thread_id, ad_id, "
             "created_at) VALUES (1, 'in', 'pending', 'ts', 'ad1', ?)",
-            (datetime.utcnow().isoformat(),))
+            (utcnow().isoformat(),))
         msg_id = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
     tmp_db.start_thread_autopilot("ts", 10.0, "silent")
     tmp_db.mark_thread_sold(msg_id, 100.0)

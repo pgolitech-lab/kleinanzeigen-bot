@@ -5,6 +5,7 @@ import pytest
 
 from modules import scout
 from modules.plz import plz_to_bundesland
+from modules.clock import utcnow
 
 
 # --- slugify / URL ---
@@ -385,7 +386,7 @@ def test_scout_daily_stats(tmp_path, monkeypatch):
     db.upsert_scout_listing(_mk_listing("20", "car", "Berlin", "Berlin", 10000))
     db.upsert_scout_listing(_mk_listing("21", "part", "Berlin", "Berlin", 100))
 
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = utcnow().strftime("%Y-%m-%d")
     yesterday = "2020-01-01"
     with db.get_conn() as conn:
         conn.execute(
@@ -400,7 +401,7 @@ def test_scout_daily_stats(tmp_path, monkeypatch):
 
     # деактивация проставляет deactivated_at=now → попадает в сегодняшнюю статистику
     n = db.deactivate_stale_scout_listings(
-        "car", (datetime.utcnow() + timedelta(days=1)).isoformat())
+        "car", (utcnow() + timedelta(days=1)).isoformat())
     assert n == 1
     assert db.scout_daily_stats(today)["removed"] == {"car": 1}
 
