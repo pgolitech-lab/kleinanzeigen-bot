@@ -268,7 +268,12 @@ SYNCED_URL=$(read_url_file "$MENU_SYNCED_FILE" || true)
 
 if [ -z "$LIVE_URL" ]; then
   # cloudflared лежит — это ловит и чинит tunnel-watchdog; active, но адреса нет — странно
-  if systemctl is-active --quiet cloudflared && [ "$(bump_ticks nourl)" -ge 3 ]; then
+  # Основной вход — постоянный https://mini.caramba.tel (WG hub); quick tunnel запасной.
+  # Пока домен отвечает 200, отсутствие адреса quick tunnel — не авария.
+  if curl -fsS -m 10 -o /dev/null "https://mini.caramba.tel/health" 2>/dev/null; then
+    reset_ticks nourl
+    log "постоянный вход mini.caramba.tel жив; адрес quick tunnel не определён — не страшно"
+  elif systemctl is-active --quiet cloudflared && [ "$(bump_ticks nourl)" -ge 3 ]; then
     alert nourl "nourl" "🟡 <b>watchdog</b>: cloudflared active, но адрес туннеля не определяется (ни /quicktunnel, ни журнал) уже ~10 мин — синк кнопки меню MA не проверяется. Формат логов cloudflared сменился?"
   fi
   log "MA URL check пропущен — не узнал живой адрес у cloudflared"
@@ -310,11 +315,21 @@ OAUTH_STATE="$STATE/oauth_alert_ts"
 OAUTH_COOLDOWN=79200   # ~22ч — предупреждать не чаще раза в сутки (не раза в час, как остальные)
 WARN_DAYS=3
 
+# Годовой токен (CLAUDE_CODE_OAUTH_TOKEN из /etc/claude/claude.env, drop-in службы): срок
+# refresh-токена в ~/.claude/.credentials.json неактуален. Источник правды — /health.llm_login_ok.
+LLM_OK=$(curl -fsS -m 10 "http://127.0.0.1:8080/health" 2>/dev/null \
+  | python3 -c "import sys,json; print(1 if json.load(sys.stdin).get('llm_login_ok') else 0)" 2>/dev/null || echo "")
+if [ "$LLM_OK" = "1" ] && grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' /etc/claude/claude.env 2>/dev/null; then
+  rm -f "$OAUTH_STATE"
+  log "LLM: вход по долгоживущему токену подтверждён /health — проверка credentials.json пропущена"
+  REFRESH_LEFT=skip
+else
 REFRESH_LEFT=$(python3 -c "
 import json, time
 d = json.load(open('$CREDS'))['claudeAiOauth']
 print(int(d['refreshTokenExpiresAt'] / 1000 - time.time()))
 " 2>"$STATE/oauth_err")
+fi
 
 oauth_notify() {
   local now last
@@ -324,7 +339,9 @@ oauth_notify() {
   notify "$1" && echo "$now" > "$OAUTH_STATE"
 }
 
-if ! [[ "${REFRESH_LEFT:-}" =~ ^-?[0-9]+$ ]]; then
+if [ "$REFRESH_LEFT" = "skip" ]; then
+  :
+elif ! [[ "${REFRESH_LEFT:-}" =~ ^-?[0-9]+$ ]]; then
   log "не удалось прочитать refreshTokenExpiresAt из $CREDS: $(tail -1 "$STATE/oauth_err" 2>/dev/null)"
   oauth_notify "🟡 <b>watchdog</b>: не могу прочитать срок OAuth-сессии claude CLI ($CREDS) — не залогинен или сменился формат. Если сессии нет, все LLM-функции бота стоят. Проверь: claude /status."
 elif [ "$REFRESH_LEFT" -lt $((WARN_DAYS * 86400)) ]; then
