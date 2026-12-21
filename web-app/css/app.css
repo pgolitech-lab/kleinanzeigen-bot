@@ -842,6 +842,8 @@ em.good { color: var(--good); }
 .selbar { display: flex; align-items: center; gap: 8px; min-height: 52px; margin-bottom: 4px; }
 .selbar .sel-n { font-size: 1.3rem; }
 .selbar .sel-l { color: var(--hint); }
+.selbar .sel-l { flex: 1; min-width: 0; }
+.selbar .sel-pick { flex: none; min-height: 40px; white-space: nowrap; }
 .bulkdock {
   position: sticky; bottom: 6px; z-index: 15; margin-top: 12px;
   display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;

@@ -318,6 +318,25 @@ function renderWith(mount, data) {
     (state.status === "red" ? t.last_event_kind === "in" : state.status === "green" ? t.last_event_kind !== "in" : !!t.is_autopilot)));
   const red = hotFirst(redAll.filter(t => matchFilter(t, "red")));
   const green = greenAll.filter(t => matchFilter(t, "green"));
+  if (sel.active) {
+    // «Выбрать все» — то, что сейчас в списке (с учётом фильтра); «Ждут ответа» — разом весь хвост без ответа
+    const bar = container.querySelector(".selbar");
+    const pick = (label, items) => {
+      if (!items.length) return;
+      const ids = items.map(t => t.thread_id);
+      const allIn = ids.every(id => sel.ids.has(id));
+      const b = el(`<button class="btn btn-sm sel-pick" type="button"></button>`);
+      b.textContent = allIn ? `Снять: ${label}` : `${label} · ${ids.length}`;
+      b.addEventListener("click", () => {
+        ids.forEach(id => { if (allIn) sel.ids.delete(id); else sel.ids.add(id); });
+        renderWith(mount, data);
+      });
+      bar.appendChild(b);
+    };
+    const waitingVisible = [...pinned.filter(t => t.last_event_kind === "in"), ...red];
+    pick("Все", [...pinned, ...red, ...green]);
+    if (waitingVisible.length && waitingVisible.length < pinned.length + red.length + green.length) pick("Ждут ответа", waitingVisible);
+  }
   section("Закреплённые", pinned, "pin");
   section("Ждут ответа", red, "hot");
   section("Жду клиента", green);
