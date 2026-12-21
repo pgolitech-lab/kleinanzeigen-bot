@@ -184,11 +184,26 @@ function selBar(data, mount) {
 
 function bulkDock(data, mount) {
   const dock = el(`<div class="bulkdock"></div>`);
+  // Кнопка, которая для выбранных ничего не изменит, выключена — иначе «Готово» без видимого результата
+  const picked = [...(data.pinned ?? []), ...(data.red ?? []), ...(data.green ?? [])].filter(t => sel.ids.has(t.thread_id));
+  const useless = {
+    read: !picked.some(t => t.operator_unread),
+    unread: picked.every(t => t.operator_unread),
+    pin: picked.every(t => t.is_pinned),
+    unpin: !picked.some(t => t.is_pinned),
+    wait: !picked.some(t => t.last_event_kind === "in"),
+  };
+  // «Прочитано» снимает только синюю точку; из «Ждут ответа» переписку убирают ответ, «Жду клиента» или «Закрыть»
+  if (picked.some(t => t.last_event_kind === "in")) {
+    const hint = el(`<p class="bulk-hint small"></p>`);
+    hint.textContent = "Убрать из «Ждут ответа»: «Жду клиента» или «Закрыть». «Прочитано» снимает только синюю точку.";
+    dock.appendChild(hint);
+  }
   BULK.forEach(([action, label]) => {
     const b = el(`<button class="btn btn-sm"></button>`);
     b.textContent = label;
     if (action === "close") b.classList.add("btn-danger");
-    b.disabled = sel.ids.size === 0;
+    b.disabled = sel.ids.size === 0 || !!useless[action];
     b.addEventListener("click", async () => {
       const ids = [...sel.ids];
       if (!ids.length) return;

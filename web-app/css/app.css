@@ -849,6 +849,7 @@ em.good { color: var(--good); }
   border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow);
 }
 .bulkdock .btn { flex: 1 1 30%; min-height: 44px; }
+.bulkdock .bulk-hint { flex: 1 1 100%; margin: 0 2px 2px; color: var(--sub); }
 
 /* шкала торга */
 .scale { position: relative; height: 12px; }
