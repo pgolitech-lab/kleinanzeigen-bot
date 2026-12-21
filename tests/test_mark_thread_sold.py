@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -26,7 +27,7 @@ def tmp_db(tmp_path, monkeypatch):
 
 def _insert_msg(db, *, direction, status, gmail_thread_id, ad_id,
                 account_id=1, sold_price=None):
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with db.get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO messages (account_id, direction, status, "
@@ -45,7 +46,7 @@ def _ensure_account(db):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'test', 't@x', 'p', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
 
 
@@ -222,7 +223,7 @@ def test_sale_on_answered_thread_keeps_sent_status(tmp_db):
                       gmail_thread_id="thread-A", ad_id="ad-1")
     with tmp_db.get_conn() as conn:
         conn.execute("UPDATE messages SET de_client='Hallo', de_answer='Ja', sent_at=? WHERE id=?",
-                     (datetime.utcnow().isoformat(), mid))
+                     (utcnow().isoformat(), mid))
     res = tmp_db.add_thread_sale("thread-A", 50.0, note="забрал сам")
     assert tmp_db.get_message(mid)["status"] == "sent"
     sale = tmp_db.get_message(res["sale_msg_id"])

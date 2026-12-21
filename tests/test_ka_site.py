@@ -14,6 +14,7 @@ import pytest
 
 from modules import ka_site, ka_site_sync
 from modules.ka_site import KaBlocked, KaFormatError, KaNotFound
+from modules.clock import utcnow
 
 FIX = Path(__file__).parent / "fixtures" / "ka_site"
 CONV = "49sml:2cxlxdm:2pxg5bw9w"
@@ -121,7 +122,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _thread(db, tid="t1", conv=CONV, at=None, gmid="<m1@x>"):
-    at = at or (datetime.utcnow() - timedelta(hours=1)).isoformat()
+    at = at or (utcnow() - timedelta(hours=1)).isoformat()
     return db.add_message(3, "in", status="pending", gmail_thread_id=tid, de_client="Letzter Preis 50?",
                           buyer_name="b@relay", ad_id="ad1", client_lang="de",
                           ka_conversation_id=conv, gmail_message_id=gmid, created_at=at)
@@ -279,14 +280,14 @@ def test_captcha_block_expires(env):
     state = {}
     ka_site_sync._set_block(state, 3, "captcha", ("k", "p"))
     assert ka_site_sync.block_status(3, ("k", "p"), state) == "captcha"
-    state["accounts"]["3"]["blocked_until"] = (datetime.utcnow() - timedelta(minutes=1)).isoformat()
+    state["accounts"]["3"]["blocked_until"] = (utcnow() - timedelta(minutes=1)).isoformat()
     assert ka_site_sync.block_status(3, ("k", "p"), state) is None
 
 
 def test_interval_between_scheduled_runs(env):
     db, _ = env
     _thread(db)
-    ka_site_sync._save_state({"accounts": {"3": {"last_run_at": datetime.utcnow().isoformat()}}})
+    ka_site_sync._save_state({"accounts": {"3": {"last_run_at": utcnow().isoformat()}}})
     calls: list = []
     rep = _sync(session_factory=FakeSession({CONV: _conv_json()}, calls=calls))
     assert rep["accounts"][3]["skipped"] == "interval" and calls == []

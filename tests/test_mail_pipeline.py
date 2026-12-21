@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from modules import gmail
+from modules.clock import utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +201,7 @@ def tmp_db(tmp_path, monkeypatch):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'acc', 'me@gmail.com', 'pw', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
     return db_mod
 

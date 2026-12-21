@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from web.api_ma import _scout_listing_dict, _days_unseen
+from modules.clock import utcnow
 
 
 def _row(**f):
@@ -31,11 +32,11 @@ def _listing(last_seen: str, active: int = 1):
 
 
 def _cutoff(days: int = 7) -> str:
-    return (datetime.utcnow() - timedelta(days=days)).isoformat()
+    return (utcnow() - timedelta(days=days)).isoformat()
 
 
 def test_recent_listing_not_removed():
-    fresh = (datetime.utcnow() - timedelta(hours=2)).isoformat()
+    fresh = (utcnow() - timedelta(hours=2)).isoformat()
     d = _scout_listing_dict(_listing(fresh), _cutoff())
     assert d["removed"] is False
     assert d["days_unseen"] == 0
@@ -43,20 +44,20 @@ def test_recent_listing_not_removed():
 
 def test_long_unseen_listing_marked_removed():
     """Активный флаг, но месяц не в выдаче — снято."""
-    old = (datetime.utcnow() - timedelta(days=30)).isoformat()
+    old = (utcnow() - timedelta(days=30)).isoformat()
     d = _scout_listing_dict(_listing(old, active=1), _cutoff())
     assert d["removed"] is True
     assert d["days_unseen"] == 30
 
 
 def test_inactive_flag_marks_removed_even_if_recently_seen():
-    fresh = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+    fresh = (utcnow() - timedelta(hours=1)).isoformat()
     d = _scout_listing_dict(_listing(fresh, active=0), _cutoff())
     assert d["removed"] is True
 
 
 def test_no_cutoff_keeps_active_listing_visible():
-    old = (datetime.utcnow() - timedelta(days=30)).isoformat()
+    old = (utcnow() - timedelta(days=30)).isoformat()
     d = _scout_listing_dict(_listing(old, active=1), None)
     assert d["removed"] is False
 
@@ -69,5 +70,5 @@ def test_days_unseen_handles_garbage(raw, expected):
 
 
 def test_days_unseen_tolerates_timezone_suffix():
-    ts = (datetime.utcnow() - timedelta(days=3)).isoformat() + "+02:00"
+    ts = (utcnow() - timedelta(days=3)).isoformat() + "+02:00"
     assert _days_unseen(ts) == 3

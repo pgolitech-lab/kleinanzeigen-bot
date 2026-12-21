@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -23,12 +24,12 @@ def _ensure_account(db):
         conn.execute(
             "INSERT INTO accounts (id, name, gmail_email, gmail_app_password, "
             "is_active, created_at) VALUES (1, 'test', 't@x', 'p', 1, ?)",
-            (datetime.utcnow().isoformat(),),
+            (utcnow().isoformat(),),
         )
 
 
 def _in(db, thread_id, email, display, account_id=1):
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with db.get_conn() as conn:
         if not conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone():
             conn.execute(

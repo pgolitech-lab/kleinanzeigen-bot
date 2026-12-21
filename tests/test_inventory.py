@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from modules.clock import utcnow
 
 
 @pytest.fixture()
@@ -15,7 +16,7 @@ def inv(tmp_path, monkeypatch):
     db_inventory.ensure_schema()
     with db_mod.get_conn() as conn:
         conn.execute("INSERT INTO accounts (id, name, gmail_email, gmail_app_password, is_active, created_at) "
-                     "VALUES (1, 'a', 'a@x', 'p', 1, ?)", (datetime.utcnow().isoformat(),))
+                     "VALUES (1, 'a', 'a@x', 'p', 1, ?)", (utcnow().isoformat(),))
     from modules import inventory
     return inventory
 
@@ -27,7 +28,7 @@ def _msg(db, *, ad_id, title, price=None, thread="t1", status="pending", created
             "INSERT INTO messages (account_id, direction, status, gmail_thread_id, ad_id, ad_title, ad_price, "
             "ad_description, sold_price_eur, sold_at, created_at) VALUES (1, 'in', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (status, thread, ad_id, title, price, desc, sold_price, sold_at,
-             created_at or datetime.utcnow().isoformat()))
+             created_at or utcnow().isoformat()))
         return cur.lastrowid
 
 
@@ -90,7 +91,7 @@ def test_link_new_then_repost_same_product(inv):
 def test_link_known_updates_state(inv):
     r = inv.link_listing("100", title="Klapptisch Traveller", price="300 €")
     again = inv.link_listing("100", title="Gelöscht • Klapptisch Traveller", price="300 €",
-                             seen_at=(datetime.utcnow() + timedelta(minutes=1)).isoformat())
+                             seen_at=(utcnow() + timedelta(minutes=1)).isoformat())
     assert again["method"] == "known" and again["product_id"] == r["product_id"]
     assert inv.inv.get_listing("100")["state"] == "deleted"
 
@@ -244,7 +245,7 @@ def test_sync_sales_manual_by_title_and_unmatched(inv):
 # ─── правила для LLM / почты ──────────────────────────────────────────────────
 
 def test_effective_state_and_prompt_note(inv):
-    old = (datetime.utcnow() - timedelta(days=3)).isoformat()
+    old = (utcnow() - timedelta(days=3)).isoformat()
     a = inv.link_listing("100", title="Gelöscht • Klapptisch Traveller", price=300, seen_at=old)
     # Склад ничего не знает: прежнее поведение, но «sold» объявления ≠ «продано»
     assert inv.effective_ad_state("100", "deleted") == "deleted"
@@ -580,7 +581,7 @@ def test_recount_does_not_double_count_pending_sale(inv):
     r = inv.link_listing("101", title="Klapptisch Opel Zafira Life", price=250)
     inv.set_stock(r["product_id"], 5)
     _msg(db, ad_id="101", title="Klapptisch Opel Zafira Life", price="250 €", thread="t2",
-         status="skipped_sold", sold_price=230.0, sold_at=datetime.utcnow().isoformat())
+         status="skipped_sold", sold_price=230.0, sold_at=utcnow().isoformat())
     inv.set_stock(r["product_id"], 4)          # оператор пересчитал уже без проданной
     inv.sync_sales()
     assert inv.inv.stock_qty(r["product_id"]) == 4

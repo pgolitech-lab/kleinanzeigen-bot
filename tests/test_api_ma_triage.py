@@ -7,13 +7,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import make_init_data, TEST_BOT_TOKEN
+from modules.clock import utcnow
 
 TEST_USER = {"id": 999, "first_name": "Pg", "username": "pgtest"}
 
 
 def _row(**over):
     d = dict(id=1, gmail_thread_id="t", account_id=1, buyer_display_name="B", ad_title="X", ad_price="1000 €",
-             deal_brief_json=None, last_event_at=datetime.utcnow().isoformat(), last_event_kind="in",
+             deal_brief_json=None, last_event_at=utcnow().isoformat(), last_event_kind="in",
              autopilot_active=0, autopilot_floor_price_eur=None, has_pending_draft=0, de_answer=None,
              ru_answer=None, ru_translation=None, ru_client="Привет", status="pending",
              pending_drafts_count=0, ad_id=None, buyer_name="b@x", client_lang="de", ad_url=None,
@@ -41,7 +42,7 @@ def client():
 
 def test_triage_order_and_filters(client):
     c, mdb = client
-    old = (datetime.utcnow() - timedelta(hours=30)).isoformat()
+    old = (utcnow() - timedelta(hours=30)).isoformat()
     mdb.pipeline_threads.return_value = [
         _row(id=1, gmail_thread_id="fresh"),
         _row(id=2, gmail_thread_id="hot_old", last_event_at=old,
